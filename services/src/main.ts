@@ -52,7 +52,7 @@ if (process.env.KEEPER_PRIVATE_KEY) {
   const keeperWallet = createWalletClient({ chain, transport: http(rpcUrl), account: keeperAccount });
   const keeperFhe = fheFor(keeperWallet);
   const send = async (call: object, label: string) => {
-      const gas = await publicClient.estimateContractGas(call);
+      const gas = await publicClient.estimateContractGas(call as never);
       const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
       if (!budget.allows(gas * maxFeePerGas)) throw new Error("daily gas budget reached");
       const hash = await keeperWallet.writeContract({ ...(call), gas, chain } as never);
