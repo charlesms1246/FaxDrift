@@ -30,6 +30,10 @@ jobs:
           node-version: 22
       - run: cd shared && pnpm install --frozen-lockfile
       - run: cd web && npm ci && npx tsc --noEmit -p . && npm test && npm run build
+        env:
+          # A production build refuses to run unpinned; these values only let it compile here.
+          VITE_CONTRACT: "0x0000000000000000000000000000000000000001"
+          VITE_RPC_URL: https://rpc.invalid
   contracts-and-end-to-end:
     runs-on: ubuntu-latest
     steps:
