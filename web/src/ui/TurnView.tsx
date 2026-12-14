@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useEffect, useState } from "react";
 import type { Turn } from "../game/types.ts";
 import { wordsFor } from "../game/dictionaries.ts";
@@ -16,13 +17,13 @@ export function WordCard({ words, ids, onSend }: { words: string[]; ids: number[
     <>
       <div className="words">
         {choices.map((id) => (
-          <button key={id} aria-pressed={picked.includes(id)} onClick={() => toggle(id)}>
+          <Button variant="outline" key={id} aria-pressed={picked.includes(id)} onClick={() => toggle(id)}>
             {words[id]}
             {picked.includes(id) && <b>{picked.indexOf(id) + 1}</b>}
-          </button>
+          </Button>
         ))}
       </div>
-      <button className="primary" disabled={!picked.length} onClick={() => onSend(picked)}>Send fax</button>
+      <Button disabled={!picked.length} onClick={() => onSend(picked)}>Send fax</Button>
     </>
   );
 }
@@ -46,14 +47,14 @@ export function TurnView({ turn, onDone }: { turn: Turn; onDone: () => void }) {
 
   if (!words) return <p className="oops">This room uses its own word list. Open it through the invite link.</p>;
 
-  const heading = { prompt: "Start a chain: pick up to 3 words", draw: "Draw what you received", read: "What is this? Pick up to 3" };
+  const heading = { prompt: "Start a chain: pick up to 3 words", draw: "Draw this", read: "Guess the drawing: pick up to 3" };
   return (
-    <Sheet from={turn.step === 0 ? "you" : "a stranger"} to="you" page={String(turn.step + 1)}>
+    <Sheet kind={`turn turn-${turn.kind}`} from={turn.step === 0 ? "you" : "a stranger"} to="you" page={String(turn.step + 1)}>
       <h2>{heading[turn.kind]}</h2>
       <Countdown deadline={turn.deadline} />
       {/* Hidden rather than unmounted while sending, so a failed send keeps the work. */}
       {stage && <Wait stage={stage} />}
-      <div hidden={!!stage}>
+      <div className="turn-body" hidden={!!stage}>
         {turn.kind === "prompt" && <WordCard words={words} ids={turn.card} onSend={(ids) => send((p) => game.submitWords(turn, ids, p))} />}
         {turn.kind === "draw" && (
           <>
@@ -66,9 +67,9 @@ export function TurnView({ turn, onDone }: { turn: Turn; onDone: () => void }) {
         {turn.kind === "read" && !turn.card.length && <p>That page never arrived. The next round starts when the others finish.</p>}
         {turn.kind === "read" && turn.card.length > 0 && (
           <>
-            {turn.code ? <LossyView code={turn.code} label="The drawing you received, blurred by Lossy Fax" />
-              : <DrawingView strokes={turn.strokes} label="The drawing you received" replayable />}
-            <WordCard words={words} ids={turn.card} onSend={(ids) => send((p) => game.submitWords(turn, ids, p))} />
+            <div className="seen">{turn.code ? <LossyView code={turn.code} label="The drawing you received, blurred by Lossy Fax" />
+              : <DrawingView strokes={turn.strokes} label="The drawing you received" replayable />}</div>
+            <div className="choose"><WordCard words={words} ids={turn.card} onSend={(ids) => send((p) => game.submitWords(turn, ids, p))} /></div>
           </>
         )}
       </div>

@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useState } from "react";
 import { scoreChain } from "../../../shared/src/score.ts";
 import { wordsFor } from "../game/dictionaries.ts";
@@ -16,21 +17,29 @@ const spell = (chain: PrintedChain, ids: number[]) => {
   return ids.length ? ids.map((id) => words?.[id] ?? `#${id}`).join(" · ") : "(blank)";
 };
 
+/** The first drawing of a roll, as its cover. */
+function Thumb({ chain }: { chain: PrintedChain }) {
+  const first = chain.drawings.find((d) => d.strokes || d.code);
+  if (!first) return <span className="thumb blank">blank roll</span>;
+  return <span className="thumb">{first.code ? <LossyView code={first.code} label={`First drawing of roll ${chain.id}`} /> : <DrawingView strokes={first.strokes!} label={`First drawing of roll ${chain.id}`} />}</span>;
+}
+
 export function Gallery() {
   const game = useGame();
   const { data, error } = useLoad(() => game.prints(), [], 10_000);
   if (!data) return error ? <Oops error={error} /> : <Wait stage="Unrolling the prints" />;
   return (
     <>
-      <h2>The print</h2>
-      {!data.length && <p>No roll has printed yet.</p>}
+      <h1>Printed rolls</h1>
+      {!data.length && <p>No roll has printed yet. A chain prints when its last page is in.</p>}
       <ul className="rolls">
         {data.map((chain) => (
           <li key={chain.id}>
             <a href={`#/roll/${chain.id}`}>
+              <Thumb chain={chain} />
               <strong>Roll {chain.id}</strong>
-              <span>{spell(chain, chain.promptWords)}</span>
-              <span>→ {spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])}</span>
+              <mark>{spell(chain, chain.promptWords)}</mark>
+              <span>ended as {spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])}</span>
             </a>
           </li>
         ))}
@@ -58,38 +67,42 @@ export function Roll({ id }: { id: string }) {
   const votes = (step: number, awards: Award[]) => (
     <div className="awards">
       {awards.map((award) => (
-        <button key={award} className="ghost" aria-pressed={voted[award] === step} disabled={!me || !!stage}
+        <Button key={award} variant="outline" size="sm" aria-pressed={voted[award] === step} disabled={!me || !!stage}
           onClick={() => run(async () => { await game.vote(id, award, step); setVoted((v) => ({ ...v, [award]: step })); state.reload(); })}>
           {AWARD_NAMES[award]} {tally?.[award][step] ?? 0}
-        </button>
+        </Button>
       ))}
     </div>
   );
 
   return (
     <>
-      <h2>Roll {id}</h2>
+      <div className="roll-head">
+      <h1>Roll {id}</h1>
+      <span className="rubber slam">printed</span>
       <p><strong>Streak:</strong> {hitStreak(chain)} consecutive readings hit the prompt, counted from the start.</p>
-      <p><button className="ghost" onClick={() => run(() => shareCard(chain, spell(chain, chain.promptWords), spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])))}>Save share card</button></p>
+      <p><Button variant="outline" size="sm" onClick={() => run(() => shareCard(chain, spell(chain, chain.promptWords), spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])))}>Save share card</Button></p>
       <p><a href={`#/verify/${id}`}>Verify this roll</a>{!me && " · connect under Account to vote"}</p>
+      </div>
+      <div className="roll">
       <Sheet from={chain.byGame ? "the house" : who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
         <p className="received">{spell(chain, chain.promptWords)}</p>
         {votes(0, [AWARDS[2]!])}
         {!chain.byGame && <Tip to={chain.starter} />}
       </Sheet>
       {chain.drawings.map((d) => (
-        <div key={d.step}>
+        <div className="link" key={d.step}>
           <Sheet from={who(d.drawer, me)} to="reader" page={`${d.step + 1}/${pages}`}>
             {hidden.has(`${id}:${d.step}`) || reported.includes(d.step) ? <p>This page was reported and is hidden.</p>
               : d.code ? <LossyView code={d.code} label={`Blurred drawing at step ${d.step}`} />
-              : d.strokes ? <DrawingView strokes={d.strokes} label={`Drawing at step ${d.step}`} replayable />
+              : d.strokes ? <DrawingView strokes={d.strokes} label={`Drawing at step ${d.step}`} replayable autoplay />
               : <p>Blank page: the drawer missed the deadline.</p>}
             {votes(d.step, ["drift"])}
             <Tip to={d.drawer} />
             {(d.strokes || d.code) && !reported.includes(d.step) && (
-              <button className="ghost danger" onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
+              <Button variant="destructive" size="sm" onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
                 Report drawing
-              </button>
+              </Button>
             )}
           </Sheet>
           {d.readings.map((r, i) => (
@@ -101,8 +114,9 @@ export function Roll({ id }: { id: string }) {
           ))}
         </div>
       ))}
+      </div>
       <Locked feature="tips" title="Tips">Send the author of a page some cUSDT; only the two of you see how much.</Locked>
-      <section className="sheet">
+      <section className="sheet points">
         <h3>Points</h3>
         {points.size === 0 && <p>Nobody scored on this one. That is some drift.</p>}
         <table><tbody>
@@ -119,8 +133,8 @@ export function Verify({ id }: { id: string }) {
   const { data, error } = useLoad(() => game.verify(id), [id]);
   if (!data) return error ? <Oops error={error} /> : <Wait stage="Checking signatures and hashes" />;
   return (
-    <section className="sheet">
-      <h2>Verify roll {id}</h2>
+    <section className="sheet verify">
+      <h1>Verify roll {id}</h1>
       <p>No wallet needed.</p>
       <p><strong>Cannot be recomputed here:</strong> the random draws themselves (prompt cards, slot positions, decoy words). They come from FHE.rand on-chain and are trusted to the KMS threshold, not a VRF. The checks below test that the revealed values are signed and consistent with the card rules.</p>
       <ul className="checks">

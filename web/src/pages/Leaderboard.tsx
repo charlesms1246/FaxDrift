@@ -1,16 +1,26 @@
+import { Button } from "../components/ui/button.tsx";
 import { useState } from "react";
-import { Oops, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
+import { Oops, useGame, useLoad, Wait, who, useUnlocked } from "../ui/shared.tsx";
+
+const Rolls = () => <a className="row-link" href="#/gallery"><strong>Printed rolls</strong><span>See finished chains, page by page</span></a>;
 
 export function Leaderboard() {
+  const game = useGame();
+  const unlocked = useUnlocked("leaderboard");
+  if (!unlocked) return <><h1>Leaderboard</h1><p>Ranks are counted on the live line.</p><Rolls /></>;
+  return <Ranks />;
+}
+
+function Ranks() {
   const game = useGame();
   const [season, setSeason] = useState<"current" | "all">("current");
   const { data, error } = useLoad(() => game.live!.leaderboard(season), [season], 15_000);
   return (
     <section className="sheet">
-      <h2>Leaderboard</h2>
+      <h1>Leaderboard</h1>
       <div className="awards">
-        <button aria-pressed={season === "current"} onClick={() => setSeason("current")}>This week</button>
-        <button aria-pressed={season === "all"} onClick={() => setSeason("all")}>All time</button>
+        <Button variant="outline" aria-pressed={season === "current"} onClick={() => setSeason("current")}>This week</Button>
+        <Button variant="outline" aria-pressed={season === "all"} onClick={() => setSeason("all")}>All time</Button>
       </div>
       {!data && !error && <Wait stage="Tallying the rolls" />}
       {data && !data.rows.length && <p>No points yet this time.</p>}
@@ -21,6 +31,7 @@ export function Leaderboard() {
         </table>
       )}
       <p><small>Counted by the relayer from on-chain events.</small></p>
+      <Rolls />
       <Oops error={error} />
     </section>
   );

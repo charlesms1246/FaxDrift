@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
 import { communitySecret, MAX_CODE, normalizeCode } from "../game/community.ts";
@@ -61,7 +62,7 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
 
   if (stage) return <Wait stage={stage} />;
   return (
-    <form className="sheet" onSubmit={create}>
+    <form className="sheet host" onSubmit={create}>
       <h2>{trial ? "Host a Time Trial" : "Host a room"}</h2>
       {trial && <p>Short rounds: 45 seconds to draw and to read.</p>}
       {canTeam && <label className="check"><input type="checkbox" checked={teams} onChange={(e) => { setTeams(e.target.checked); if (e.target.checked) { setStaked(false); setSeats((n) => Math.max(4, n - (n % 4))); } }} />Team relay: two teams, one hidden prompt</label>}
@@ -77,7 +78,6 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
       <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
       {botsOn && model.data && <label className="check"><input type="checkbox" checked={readers} onChange={(e) => setReaders(e.target.checked)} />{MODEL_CONSENT}</label>}
       {canLossy && <label className="check"><input type="checkbox" checked={lossy} onChange={(e) => setLossy(e.target.checked)} />Lossy Fax (experimental): drawings arrive blurred</label>}
-      <Locked feature="drawingProof" title="Proven drawings">Reject malformed pages with a zero-knowledge proof.</Locked>
       <label className="check"><input type="checkbox" checked={closed} disabled={!!community} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
       <Locked feature="community" title="Community code" open={
         <label>Community code (optional)
@@ -101,7 +101,7 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
       <label>Your own words (comma separated; letters only, travels in the invite link)
         <textarea value={custom} maxLength={8000} onChange={(e) => setCustom(e.target.value)} />
       </label>
-      <button className="primary" disabled={badCode}>Create room</button>
+      <Button disabled={badCode}>Create room</Button>
       <Oops error={error} />
       <Locked feature="paidRooms" title="More than 5 rooms a day"
         open={<p>Five rooms per UTC day are free. After that your wallet pays the host fee in cUSDT before the room opens.</p>}>
@@ -121,8 +121,15 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
       )}>
         Every seat stakes cUSDT; the best relay score takes the pot.
       </Locked>
+      <Locked feature="drawingProof" title="Proven drawings">Reject malformed pages with a zero-knowledge proof.</Locked>
     </form>
   );
 }
 
-export const Host = ({ preset, code }: { preset: string; code: string }) => <Connect><Form key={`${preset}:${code}`} preset={preset} code={code} /></Connect>;
+export const Host = ({ preset, code }: { preset: string; code: string }) => (
+  <>
+    <Connect cover={{ title: "Host a room", text: "Set the seats, the clock and the word packs, then send friends the invite link. Every player starts a chain." }}><Form key={`${preset}:${code}`} preset={preset} code={code} /></Connect>
+    <a className="row-link" href="#/events"><strong>Events</strong><span>Daily Roll, team relay, Time Trial and more</span></a>
+    <a className="row-link" href="#/community"><strong>Community rooms</strong><span>Share a code; its rooms keep their history</span></a>
+  </>
+);

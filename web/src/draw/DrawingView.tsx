@@ -1,11 +1,23 @@
+import { Button } from "../components/ui/button.tsx";
 import { useEffect, useRef, useState } from "react";
 import { CANVAS, type Stroke } from "../../../shared/src/strokes.ts";
 import { drawStroke, paint } from "./render.ts";
 
 /** Renders to canvas only; drawing data never touches the DOM as markup. */
-export function DrawingView({ strokes, label, replayable = false }: { strokes: Stroke[]; label: string; replayable?: boolean }) {
+export function DrawingView({ strokes, label, replayable = false, autoplay = false }: { strokes: Stroke[]; label: string; replayable?: boolean; autoplay?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [run, setRun] = useState(0);
+
+  // Draws itself the first time it scrolls into view, so a printed roll unfolds as it is read.
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!autoplay || !canvas || typeof IntersectionObserver === "undefined" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const seen = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) { setRun((r) => r + 1); seen.disconnect(); }
+    }, { threshold: 0.6 });
+    seen.observe(canvas);
+    return () => seen.disconnect();
+  }, [autoplay]);
 
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
@@ -30,7 +42,7 @@ export function DrawingView({ strokes, label, replayable = false }: { strokes: S
   return (
     <figure className="drawing">
       <canvas ref={ref} width={CANVAS} height={CANVAS} role="img" aria-label={label} />
-      {replayable && <button className="ghost" onClick={() => setRun((r) => r + 1)}>▶ Replay</button>}
+      {replayable && <Button variant="outline" size="sm" onClick={() => setRun((r) => r + 1)}>▶ Replay</Button>}
     </figure>
   );
 }

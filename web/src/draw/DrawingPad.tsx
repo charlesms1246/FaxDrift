@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { CANVAS, type Point, type Stroke } from "../../../shared/src/strokes.ts";
 import { isEnough } from "./effort.ts";
@@ -66,10 +67,10 @@ export function DrawingPad({ onSend, blurred = false }: { onSend: (strokes: Stro
           <button key={ink} className={`ink ink${i}`} aria-label={`Ink ${i + 1}`} aria-pressed={!erase && color === i}
             onClick={() => { setColor(i); setErase(false); }} />
         ))}
-        <button aria-pressed={size === 0} onClick={() => setSize(0)}>Fine</button>
-        <button aria-pressed={size === 1} onClick={() => setSize(1)}>Bold</button>
-        <button aria-pressed={erase} onClick={() => setErase((v) => !v)}>Eraser</button>
-        <button disabled={!strokes.length} onClick={() => setStrokes((all) => all.slice(0, -1))}>Undo</button>
+        <Button variant="outline" aria-pressed={size === 0} onClick={() => setSize(0)}>Fine</Button>
+        <Button variant="outline" aria-pressed={size === 1} onClick={() => setSize(1)}>Bold</Button>
+        <Button variant="outline" aria-pressed={erase} onClick={() => setErase((v) => !v)}>Eraser</Button>
+        <Button variant="outline" disabled={!strokes.length} onClick={() => setStrokes((all) => all.slice(0, -1))}>Undo</Button>
       </div>
       {blurred && (
         <div className="preview">
@@ -77,9 +78,9 @@ export function DrawingPad({ onSend, blurred = false }: { onSend: (strokes: Stro
           {preview && <LossyView code={preview} label="Preview of what the reader will receive" />}
         </div>
       )}
-      <button className="primary" disabled={!isEnough(strokes)} onClick={() => onSend(strokes)}>
+      <Button disabled={!isEnough(strokes)} onClick={() => onSend(strokes)}>
         {isEnough(strokes) ? "Send fax" : "Draw a bit more"}
-      </button>
+      </Button>
     </div>
   );
 }

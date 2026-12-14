@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useState, type FormEvent } from "react";
 import type { LinkRequest, Live } from "../game/types.ts";
 import { Connect, Locked, money, Oops, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
@@ -12,15 +13,15 @@ function Wallet({ live }: { live: Live }) {
     <section className="sheet panel">
       <h3>Private balance</h3>
       <p>{balance === null ? "Hidden. Only you can decrypt it." : money(balance)}</p>
-      <button onClick={() => run(async (p) => setBalance(await live.balance(p)))}>Show my balance</button>
-      <button onClick={() => run(async (p) => { await live.faucet(p); setBalance(await live.balance(p)); })}>Get test cUSDT (you pay gas)</button>
+      <Button variant="outline" onClick={() => run(async (p) => setBalance(await live.balance(p)))}>Show my balance</Button>
+      <Button variant="outline" onClick={() => run(async (p) => { await live.faucet(p); setBalance(await live.balance(p)); })}>Get test cUSDT (you pay gas)</Button>
       <h3>Rewards</h3>
       <p>Earned {money(earned.data ?? 0n)}{paid !== null && ` · reached you ${money(paid)}`}</p>
       <p><small>Payouts are sent automatically, within daily limits. What is not paid today stays owed.</small></p>
       {!!earned.data && (
         <>
-          <button onClick={() => run(async (p) => setPaid(await live.rewardPaid(p)))}>Show what reached me</button>
-          <button onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Claim now (you pay gas)</button>
+          <Button variant="outline" onClick={() => run(async (p) => setPaid(await live.rewardPaid(p)))}>Show what reached me</Button>
+          <Button variant="outline" onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Claim now (you pay gas)</Button>
         </>
       )}
       <Oops error={error} />
@@ -54,20 +55,20 @@ function Devices({ live }: { live: Live }) {
       {stage ? <Wait stage={stage} /> : request ? (
         <>
           <p>Device key <code>{request.sessionKey}</code>, valid until {new Date(request.expiry * 1000).toLocaleDateString()}. Check it matches what the device shows.</p>
-          <button className="primary" onClick={() => run(async (p) => { await live.authorizeLink(request, p); setRequest(null); setCode(""); })}>Allow this device</button>
-          <button onClick={() => setRequest(null)}>Cancel</button>
+          <Button onClick={() => run(async (p) => { await live.authorizeLink(request, p); setRequest(null); setCode(""); })}>Allow this device</Button>
+          <Button variant="outline" onClick={() => setRequest(null)}>Cancel</Button>
         </>
       ) : (
         <form className="panel" onSubmit={lookUp}>
           <label>Six-digit code<input inputMode="numeric" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
-          <button>Find device</button>
+          <Button variant="outline">Find device</Button>
         </form>
       )}
       <p><small>Pages for a linked device are not yet decrypted on that device.</small></p>
       {live.linkedKeys().map((k) => (
         <p key={k.sessionKey}>
           {who(k.sessionKey, me)}{" "}
-          <button className="ghost danger" disabled={!!stage} onClick={() => run(async (p) => { await live.revokeLink(k.sessionKey, p); setVersion((v) => v + 1); })}>Revoke</button>
+          <Button variant="destructive" size="sm" disabled={!!stage} onClick={() => run(async (p) => { await live.revokeLink(k.sessionKey, p); setVersion((v) => v + 1); })}>Revoke</Button>
         </p>
       ))}
       <Oops error={error} />
@@ -91,7 +92,7 @@ function Mine() {
         {session ? (
           <>
             <p>Play-only key {who(session.sessionKey, me)}, expires {new Date(session.expiry * 1000).toLocaleDateString()}.</p>
-            <button className="danger" disabled={!!stage} onClick={() => run(async () => { await game.revokeSession(); location.hash = "#/"; })}>Revoke this key</button>
+            <Button variant="destructive" disabled={!!stage} onClick={() => run(async () => { await game.revokeSession(); location.hash = "#/"; })}>Revoke this key</Button>
           </>
         ) : <p>No play key on this device.</p>}
         <Oops error={error} />
@@ -104,4 +105,15 @@ function Mine() {
   );
 }
 
-export const Account = () => <Connect><Mine /></Connect>;
+const MORE = [
+  ["#/gallery", "Printed rolls", "Every finished chain, with Verify"],
+  ["#/events", "Events", "Daily Roll, Odd One Out, team relay and more"],
+  ["#/about", "About", "How it works, limits and credits"],
+] as const;
+
+export const Account = () => (
+  <>
+    <Connect cover={{ title: "Your line", text: "Points, your play-only key, your private test-token balance and linked devices." }}><Mine /></Connect>
+    {MORE.map(([href, title, text]) => <a key={href} className="row-link" href={href}><strong>{title}</strong><span>{text}</span></a>)}
+  </>
+);

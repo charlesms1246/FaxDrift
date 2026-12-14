@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useMemo, useState } from "react";
 import { buildDictionary } from "../../../shared/src/dictionary.ts";
 import { matchWords } from "../game/search.ts";
@@ -33,7 +34,7 @@ function Ballot() {
       {data?.rows.map((row) => (
         <p key={row.words.join()}>
           <strong>{spell(row.words)}</strong> · {row.votes} {row.votes === 1 ? "vote" : "votes"}{" "}
-          <button className="ghost" disabled={off} onClick={() => vote(row.words)}>Back it</button>
+          <Button variant="outline" size="sm" disabled={off} onClick={() => vote(row.words)}>Back it</Button>
         </p>
       ))}
       {data && !data.rows.length && <p>No votes yet.</p>}
@@ -42,15 +43,15 @@ function Ballot() {
           <label>Find words<input value={query} maxLength={20} onChange={(e) => setQuery(e.target.value)} /></label>
           <div className="words">
             {matchWords(words, query, picked).map((id) => (
-              <button key={id} disabled={picked.length >= 3} onClick={() => setPicked((p) => [...p, id])}>{words[id]}</button>
+              <Button variant="outline" key={id} disabled={picked.length >= 3} onClick={() => setPicked((p) => [...p, id])}>{words[id]}</Button>
             ))}
           </div>
           {!!picked.length && (
             <p className="received">
-              {picked.map((id) => <button key={id} className="ghost" aria-label={`Remove ${words[id]}`} onClick={() => setPicked((p) => p.filter((x) => x !== id))}>{words[id]} ✕</button>)}
+              {picked.map((id) => <Button key={id} variant="outline" size="sm" aria-label={`Remove ${words[id]}`} onClick={() => setPicked((p) => p.filter((x) => x !== id))}>{words[id]} ✕</Button>)}
             </p>
           )}
-          <button className="primary" disabled={off || !picked.length} onClick={() => vote(picked)}>Vote</button>
+          <Button disabled={off || !picked.length} onClick={() => vote(picked)}>Vote</Button>
         </>
       ) : <p>Connect under Account to vote.</p>}
       <Oops error={action.error ?? error} />

@@ -5,7 +5,8 @@ import { Locked } from "../ui/shared.tsx";
 export function Events() {
   return (
     <>
-      <h2>Events</h2>
+      <h1>Events</h1>
+      <div className="events">
       <Locked feature="daily" title="Daily Roll" open={<a className="event" href="#/daily"><h3>Daily Roll</h3><p>One shared pool a day, three turns each.</p></a>}>
         One shared pool a day, three turns each.
       </Locked>
@@ -34,6 +35,7 @@ export function Events() {
       <Locked feature="seasonPrizes" title="Season prizes">Weekly cUSDT rewards for the top of the board.</Locked>
       <Locked feature="badges" title="Badges">Marks for milestones and ranks.</Locked>
       <Locked feature="notifications" title="Print alerts">A nudge when your roll prints.</Locked>
+      </div>
     </>
   );
 }
@@ -41,7 +43,7 @@ export function Events() {
 export function About() {
   return (
     <section className="sheet">
-      <h2>About Fax Drift</h2>
+      <h1>About Fax Drift</h1>
       <p>A telephone drawing game where only the next player can read your page. Words, cards and drawing keys are encrypted on-chain until the roll prints.</p>
       <p><strong>Limits.</strong> Who handed you a page is public. A reader can screenshot what they receive. Two different word ids can rarely spell the same word, and then a relay hit can be missed.</p>
       <p>

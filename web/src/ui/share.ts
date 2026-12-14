@@ -11,10 +11,10 @@ export async function shareCard(chain: PrintedChain, prompt: string, ending: str
   const ctx = card.getContext("2d")!;
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, card.width, card.height);
-  ctx.fillStyle = "#1d1b18";
+  ctx.fillStyle = "#10131c";
   ctx.textAlign = "center";
   const line = (text: string, y: number, size = 28) => {
-    ctx.font = `bold ${size}px ui-monospace, monospace`;
+    ctx.font = `bold ${size}px "Instrument Sans", sans-serif`;
     ctx.fillText(text, 300, y, 560);
   };
   line("FAX DRIFT", 50, 36);

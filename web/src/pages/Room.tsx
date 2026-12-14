@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import type { Room } from "../game/types.ts";
 import { useEffect, useState } from "react";
 import { decodeFilters, remember } from "../game/dictionaries.ts";
@@ -41,19 +42,19 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
       {status && !status.active && <PayPanel id={id} status={status} host={room.creator === me} onDone={state.reload} />}
       {staked && <StakePanel id={id} secret={secret} room={room} onDone={state.reload} />}
       {!staked && status?.active !== false && room.mySeat === null && !room.started && (
-        <button className="primary" onClick={() => run(async (p) => { await game.joinRoom(id, secret, p); state.reload(); })}>Take a seat</button>
+        <Button onClick={() => run(async (p) => { await game.joinRoom(id, secret, p); state.reload(); })}>Take a seat</Button>
       )}
       {!room.started && (
-        <button className="ghost" onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true))}>
+        <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true))}>
           {copied ? "Invite copied" : "Copy invite link"}
-        </button>
+        </Button>
       )}
       {turn && <TurnView key={`${turn.chainId}:${turn.step}`} turn={turn} onDone={state.reload} />}
       {room.started && !room.finished && !turn && (
         <>
           <Wait stage={waiting(room)} />
           {Date.now() > room.deadline && (
-            <button onClick={() => run(async () => { await game.advance(id); state.reload(); })}>Deadline passed: move on</button>
+            <Button variant="outline" onClick={() => run(async () => { await game.advance(id); state.reload(); })}>Deadline passed: move on</Button>
           )}
         </>
       )}
@@ -62,7 +63,7 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
           <p>The roll has printed.</p>
           {room.teamScores && <p className="received">Team A {room.teamScores[0]} : {room.teamScores[1]} Team B</p>}
           {room.teamScores && <p><small>Relay points; they appear once the chains are scored.</small></p>}
-          {room.chainIds.map((c, i) => <a key={c} className="button" href={`#/roll/${c}`}>Chain {i + 1}</a>)}
+          {room.chainIds.map((c, i) => <Button key={c} variant="outline" asChild><a href={`#/roll/${c}`}>Chain {i + 1}</a></Button>)}
         </div>
       )}
       <Oops error={error} />
@@ -76,7 +77,7 @@ export function RoomPage({ id, params }: { id: string; params: URLSearchParams }
   // The hash in the room must match what this builds, so a tampered list is simply not used.
   if (filters) try { remember(filters); } catch { /* too few words: treated as unknown */ }
   const secret = /^0x[0-9a-f]{64}$/.test(params.get("s") ?? "") ? params.get("s")! : "";
-  return <Connect><Lobby id={id} secret={secret} /></Connect>;
+  return <Connect cover={{ title: `Room ${id}`, text: "You have been invited to a chain. Draw what reaches you, read what you are shown, and see the whole roll at the end." }}><div className="room"><Lobby id={id} secret={secret} /></div></Connect>;
 }
 
 function waiting(room: Room) {

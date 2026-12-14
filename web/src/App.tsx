@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { CircleUser, Layers, PlusSquare, Trophy } from "lucide-react";
 import { DISCLAIMER, type Feature } from "./config.ts";
 import { Daily, Free, OddOneOut } from "./pages/Free.tsx";
 import { Gallery, Roll, Verify } from "./pages/Gallery.tsx";
@@ -9,8 +10,14 @@ import { Leaderboard } from "./pages/Leaderboard.tsx";
 import { About, Events } from "./pages/Misc.tsx";
 import { RoomPage } from "./pages/Room.tsx";
 import { useGame, useUnlocked } from "./ui/shared.tsx";
+import { Badge } from "./components/ui/badge.tsx";
 
-const NAV = [["#/", "Free join"], ["#/events", "Events"], ["#/host", "Host"], ["#/gallery", "Prints"], ["#/account", "Account"]] as const;
+const NAV = [
+  { href: "#/", label: "Play", icon: Layers, sections: ["", "daily", "odd", "room"] },
+  { href: "#/leaderboard", label: "Ranks", icon: Trophy, sections: ["leaderboard"] },
+  { href: "#/host", label: "Create", icon: PlusSquare, sections: ["host", "events", "community"] },
+  { href: "#/account", label: "Account", icon: CircleUser, sections: ["account", "gallery", "roll", "verify", "about"] },
+] as const;
 
 function useHash() {
   const [hash, setHash] = useState(location.hash);
@@ -34,7 +41,7 @@ function Page({ path, params }: { path: string; params: URLSearchParams }) {
   if (section === "host") return <Host preset={params.get("preset") ?? ""} code={params.get("code") ?? ""} />;
   if (section === "daily") return <Unlocked feature="daily"><Daily /></Unlocked>;
   if (section === "odd") return <Unlocked feature="oddOneOut"><OddOneOut /></Unlocked>;
-  if (section === "leaderboard") return <Unlocked feature="leaderboard"><Leaderboard /></Unlocked>;
+  if (section === "leaderboard") return <Leaderboard />;
   if (section === "community") return <Unlocked feature="community"><Community code={params.get("code") ?? ""} /></Unlocked>;
   if (section === "gallery") return <Gallery />;
   if (section === "account") return <Account />;
@@ -49,15 +56,25 @@ export function App() {
   const game = useGame();
   const hash = useHash();
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
+  const section = path.split("/")[1] ?? "";
   return (
-    <>
-      <header className="top">
-        <a href="#/" className="logo">FAX&nbsp;DRIFT</a>
-        {game.mode === "practice" && <span className="stamp">practice line</span>}
-      </header>
-      <main><Page path={path} params={new URLSearchParams(query)} /></main>
-      <nav>{NAV.map(([href, label]) => <a key={href} href={href} aria-current={(hash || "#/") === href ? "page" : undefined}>{label}</a>)}</nav>
-      <footer>{DISCLAIMER} <a href="#/about">About</a></footer>
-    </>
+    <div className="shell">
+      <nav aria-label="Main">
+        <a href="#/" className="logo">Fax Drift</a>
+        {NAV.map(({ href, label, icon: Icon, sections }) => (
+          <a key={href} href={href} className="tab" aria-current={(sections as readonly string[]).includes(section) ? "page" : undefined}>
+            <Icon aria-hidden="true" />{label}
+          </a>
+        ))}
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </nav>
+      <div className="view">
+        {game.mode === "practice" && (
+          <p className="mode"><Badge variant="secondary">Practice line</Badge> Bots answer; nothing leaves this tab. {import.meta.env.VITE_RELAYER_URL && <a href="./">Go live</a>}</p>
+        )}
+        <main><Page path={path} params={new URLSearchParams(query)} /></main>
+        <footer>{DISCLAIMER}</footer>
+      </div>
+    </div>
   );
 }
