@@ -42,11 +42,13 @@ export function About() {
       <h2>About Fax Drift</h2>
       <p>A telephone drawing game where only the next player can read your page. Words, cards and drawing keys are encrypted on-chain until the roll prints.</p>
       <p><strong>Limits.</strong> Who handed you a page is public. A reader can screenshot what they receive. Two different word ids can rarely spell the same word, and then a relay hit can be missed.</p>
+      <p>Bots may read a drawing with a hosted vision model (NVIDIA Nemotron via OpenRouter). The drawing and its eight card words are sent there; nothing about you is.</p>
       <p>
         <strong>Credits.</strong> Bot drawings come from the{" "}
         <a href="https://github.com/googlecreativelab/quickdraw-dataset" target="_blank" rel="noreferrer">Quick, Draw! dataset</a> by Google,
         licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>. The strokes are rescaled and re-encoded.
       </p>
+      <p><strong>Bots.</strong> A bot may read a drawing with a hosted vision model (NVIDIA Nemotron through OpenRouter). The drawing and its eight card words are sent there; nothing about you is.</p>
       <p>{DISCLAIMER}</p>
     </section>
   );

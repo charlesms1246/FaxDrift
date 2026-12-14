@@ -27,7 +27,7 @@ const chainId = live ? 11155111 : 31337;
 const chain = defineChain({ id: chainId, name: live ? "sepolia" : "local", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
 const publicClient = createPublicClient({ chain, transport: http(rpcUrl), pollingInterval: live ? 4000 : 200 });
 const port = 8790;
-const api = `http://127.0.0.1:${port}`;
+const api = process.env.API_URL ?? `http://127.0.0.1:${port}`;
 
 // Public test-mnemonic accounts, pre-funded on local nodes only.
 const funded = (i: number) => mnemonicToAccount("test test test test test test test test test test test junk", { addressIndex: i });
@@ -40,7 +40,9 @@ const relayerKey = live ? process.env.RELAYER_PRIVATE_KEY! : key(11);
 const keeperKey = live ? process.env.KEEPER_PRIVATE_KEY! : key(12);
 const patience = live ? 6 : 1;
 
-const service = spawn("node", ["--experimental-strip-types", "src/main.ts"], {
+// With API_URL the game is played through an already running relayer, keeper and bots.
+const remote = process.env.API_URL;
+const service = remote ? undefined : spawn("node", ["--experimental-strip-types", "src/main.ts"], {
   cwd: new URL("..", import.meta.url).pathname,
   stdio: ["ignore", "inherit", "inherit"],
   env: {
@@ -49,7 +51,7 @@ const service = spawn("node", ["--experimental-strip-types", "src/main.ts"], {
     BOT_PRIVATE_KEYS: botKeys.join(","), BOT_JOIN_MS: "0", TICK_MS: live ? "6000" : "1000", BATCH_MS: live ? "3000" : "700", DAILY_BUDGET_ETH: live ? "0.1" : "100",
   },
 });
-process.on("exit", () => service.kill());
+process.on("exit", () => service?.kill());
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(label: string, fn: () => Promise<T | undefined | false>, ms = 90_000): Promise<T> {

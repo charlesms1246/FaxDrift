@@ -63,7 +63,6 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
         <input type="number" min={45} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
       </label>
       <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
-      <Locked feature="modelBots" title="Smarter bots">Model players that really look at your drawing.</Locked>
       <Locked feature="drawingProof" title="Proven drawings">Reject malformed pages with a zero-knowledge proof.</Locked>
       <label className="check"><input type="checkbox" checked={closed} disabled={!!community} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
       <Locked feature="community" title="Community code" open={

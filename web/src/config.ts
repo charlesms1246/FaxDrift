@@ -16,7 +16,6 @@ export const FEATURES = {
   badges: false,
   seasonPrizes: false,
   notifications: false,
-  modelBots: false,
   drawingProof: false,
   discord: false,
   notion: false,
