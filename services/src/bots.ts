@@ -9,7 +9,7 @@ import { open, seal } from "../../shared/src/seal.ts";
 import { buildDictionary, type Dictionary } from "../../shared/src/dictionary.ts";
 import { png, renderPng, type Guesser } from "./vision.ts";
 import { decodeCode, encodeDrawing, LOSSY_SIZE } from "../../shared/src/lossy.ts";
-import type { ChainView, GameReader, PageView } from "./chain.ts";
+import type { ChainView, GameReader, PageView, RoomView } from "./chain.ts";
 import type { Fhe } from "./fhe.ts";
 
 const ZERO = `0x${"00".repeat(32)}`;
@@ -76,6 +76,12 @@ export class BotRunner {
   private sent = new Map<string, number>();
   /** When each still-unfilled room was first noticed. */
   private unfilled = new Map<bigint, number>();
+  /** Finished rooms never change again, so they are not read again. */
+  private finished = new Set<bigint>();
+  /** Room shape is fixed at creation. */
+  private shapes = new Map<bigint, readonly [boolean, number]>();
+  /** Rooms read this tick, so counting seats and playing share one read each. */
+  private views = new Map<bigint, RoomView>();
   /** Bot seats still allowed to be taken during the current tick. */
   private spare = Infinity;
 
@@ -87,9 +93,11 @@ export class BotRunner {
     if (this.busy) return;
     this.busy = true;
     try {
+      this.views.clear();
       const count = await this.deps.game.roomCount();
       this.spare = await this.spareSeats(count);
       for (let id = 1n; id <= count; id++) {
+        if (this.finished.has(id)) continue;
         try {
           await this.room(id);
         } catch (e) {
@@ -108,8 +116,12 @@ export class BotRunner {
     const people = new Set<string>();
     let botSeats = 0;
     for (let id = 1n; id <= rooms; id++) {
-      const room = await game.room(id);
-      if (room.round >= (await game.roomShape(id))[1]) continue;
+      if (this.finished.has(id)) continue;
+      const room = await this.view(id);
+      if (room.round >= (await this.shape(id))[1]) {
+        this.finished.add(id);
+        continue;
+      }
       // A room nobody filled within a day is abandoned and stops using up bot seats.
       if (room.round === 0) {
         const since = this.unfilled.get(id) ?? this.now();
@@ -141,11 +153,26 @@ export class BotRunner {
     return true;
   }
 
+  private async view(id: bigint) {
+    let room = this.views.get(id);
+    if (!room) this.views.set(id, (room = await this.deps.game.room(id)));
+    return room;
+  }
+
+  private async shape(id: bigint) {
+    let shape = this.shapes.get(id);
+    if (!shape) this.shapes.set(id, (shape = await this.deps.game.roomShape(id)));
+    return shape;
+  }
+
   private async room(id: bigint) {
     const { game, bots } = this.deps;
-    const room = await game.room(id);
-    const [teams, steps] = await game.roomShape(id);
-    if (room.round >= steps) return;
+    const room = await this.view(id);
+    const [teams, steps] = await this.shape(id);
+    if (room.round >= steps) {
+      this.finished.add(id);
+      return;
+    }
     const seats = (await game.seatsOf(id)).map((a) => a.toLowerCase());
     if (room.joined < room.seats) return this.fill(id, room.botsAllowed && room.inviteKey === zeroAddress, seats);
     const chains = await game.chainsOf(id);
@@ -190,7 +217,7 @@ export class BotRunner {
 
     const prev = await game.page(chainId, step - 1);
     const chain = await game.chain(chainId);
-    const lossy = chain.roomId !== 0n && (await game.room(chain.roomId)).lossy;
+    const lossy = chain.roomId !== 0n && (await this.view(chain.roomId)).lossy;
     if (step % 2 === 1) {
       const own = await game.page(chainId, step);
       let words: number[] = [];

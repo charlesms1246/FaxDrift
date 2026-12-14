@@ -11,7 +11,6 @@ import type { Relayer } from "./relayer.ts";
 import { DailyCap, networkKey, RateLimit, type Budget } from "./limits.ts";
 import type { BlobStore, Reports } from "./store.ts";
 import type { Votes } from "./votes.ts";
-import type { Links } from "./links.ts";
 import { dayOf, seasonOf, type Stats } from "./stats.ts";
 
 const MAX_BODY = 32 * 1024;
@@ -25,7 +24,6 @@ export interface ServerDeps {
   modelRooms: ModelRooms;
   /** True when a hosted model is configured. */
   modelAvailable: boolean;
-  links: Links;
   stats: Stats;
   budget: Budget;
   publicClient: PublicClient;
@@ -68,7 +66,6 @@ export function createRelayerServer(d: ServerDeps): Server {
   const writes = new RateLimit(20, 1);
   const sponsored = new RateLimit(4, 1 / 60);
   // Codes are six digits, so guessing has to stay slow.
-  const claims = new RateLimit(5, 1 / 30);
 
   const clientIp = (req: IncomingMessage) => {
     // The last hop is the one appended by our own proxy; earlier entries are client-controlled.
@@ -187,13 +184,6 @@ export function createRelayerServer(d: ServerDeps): Server {
         const status = d.relayer.status(m[1]!);
         return status ? { status: 200, body: status } : { status: 404, body: { error: "unknown move" } };
       }
-      const linked = /^\/v1\/link\/([0-9a-f-]{36})$/.exec(path);
-      if (linked) {
-        const link = d.links.get(linked[1]!);
-        if (!link) return { status: 404, body: { error: "unknown or expired link" } };
-        const { sessionKey, player, delegationExpiry, sessionKeySig } = link;
-        return { status: 200, body: { sessionKey, player, expiry: delegationExpiry?.toString(), sessionKeySig } };
-      }
       m = /^\/v1\/blobs\/(0x[0-9a-f]{64})$/.exec(path);
       if (m) {
         const sealed = await d.blobs.get(m[1]!);
@@ -231,21 +221,6 @@ export function createRelayerServer(d: ServerDeps): Server {
       if (path === "/v1/prompts") return votePrompt(body);
       if (path === "/v1/rooms/model") return allowModel(body);
       const b = object(body);
-      if (path === "/v1/link") {
-        const started = d.links.start(address(b.sessionKey, "sessionKey"));
-        return started ? { status: 200, body: started } : { status: 503, body: { error: "try again shortly" } };
-      }
-      if (path === "/v1/link/claim") {
-        if (!claims.take(ip)) return { status: 429, body: { error: "slow down" } };
-        const code = typeof b.code === "string" && /^\d{6}$/.test(b.code) ? b.code : "";
-        const link = code ? d.links.claim(code, address(b.player, "player"), uint(b.expiry, "expiry", 64)) : null;
-        return link ? { status: 200, body: { id: link.id, sessionKey: link.sessionKey } } : { status: 404, body: { error: "unknown or expired code" } };
-      }
-      const signing = /^\/v1\/link\/([0-9a-f-]{36})$/.exec(path);
-      if (signing) {
-        const ok = d.links.sign(signing[1]!, bytes(b.sessionKeySig, "sessionKeySig", 65));
-        return ok ? { status: 200, body: { ok } } : { status: 404, body: { error: "nothing to sign" } };
-      }
       if (path === "/v1/delegate") {
         return sponsor("delegate", [
           address(b.player, "player"), address(b.sessionKey, "sessionKey"), uint(b.expiry, "expiry", 64),

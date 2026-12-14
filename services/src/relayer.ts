@@ -129,11 +129,12 @@ export class Relayer {
     };
     try {
       const good: typeof items = [];
-      for (const item of items) {
-        const error = await this.simulate(item.move);
-        if (error) settle(item, { status: "failed", error });
+      // Checked together: one at a time added seconds to a full batch.
+      const errors = await Promise.all(items.map((item) => this.simulate(item.move)));
+      items.forEach((item, i) => {
+        if (errors[i]) settle(item, { status: "failed", error: errors[i]! });
         else good.push(item);
-      }
+      });
       if (!good.length) return;
       const { publicClient, walletClient, contract, budget, blobs } = this.opts;
       const callFor = (list: typeof good) => ({

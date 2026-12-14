@@ -18,7 +18,6 @@ import { Votes } from "../src/votes.ts";
 import { PromptVotes } from "../src/prompts.ts";
 import { ModelRooms } from "../src/model-rooms.ts";
 import { Stats } from "../src/stats.ts";
-import { Links } from "../src/links.ts";
 
 const contract = "0x1111111111111111111111111111111111111111";
 const chainId = 31337;
@@ -78,7 +77,7 @@ before(async () => {
     prompts: new PromptVotes("/dev/null"),
     modelRooms: new ModelRooms("/dev/null"),
     modelAvailable: true,
-    relayer, blobs, budget, stats: new Stats(), links: new Links(), reports: new Reports(join(dir, "r.jsonl")), votes: new Votes(join(dir, "v.jsonl")),
+    relayer, blobs, budget, stats: new Stats(), reports: new Reports(join(dir, "r.jsonl")), votes: new Votes(join(dir, "v.jsonl")),
     publicClient: publicClient as never, walletClient: walletClient as never, contract, chainId,
     publicRpcUrl: "http://rpc.invalid", allowedOrigins: ["http://app.test"], trustProxy: false,
   });
@@ -170,31 +169,6 @@ test("parsers and limits", async () => {
   const budget = new Budget(100n);
   budget.record(90n);
   assert.equal(budget.allows(20n), false);
-});
-
-test("a link code pairs one device once and expires", async () => {
-  const links = new Links(1000);
-  const { code, id } = links.start(session.address, 0)!;
-  assert.equal(links.sign(id, "0x01", 10), false, "nobody has claimed it yet");
-  assert.equal(links.claim(code, player, 5n, 10)!.sessionKey, session.address);
-  assert.equal(links.claim(code, player, 5n, 11), null);
-  assert.equal(links.sign(id, "0x01", 12), true);
-  assert.equal(links.sign(id, "0x02", 13), false);
-  assert.equal(links.get(id, 2000), null);
-  const late = links.start(session.address, 0)!;
-  assert.equal(links.claim(late.code, player, 5n, 1000), null);
-});
-
-test("link endpoints pair over HTTP and slow down guessing", async () => {
-  const started = (await (await post("/v1/link", { sessionKey: session.address })).json()) as { code: string; id: string };
-  const claimed = await post("/v1/link/claim", { code: started.code, player, expiry: "100" });
-  assert.equal(claimed.status, 200);
-  assert.equal((await post(`/v1/link/${started.id}`, { sessionKeySig: "0x" + "11".repeat(65) })).status, 200);
-  const state = (await (await fetch(`${base}/v1/link/${started.id}`)).json()) as { player: string };
-  assert.equal(state.player, player);
-  const tries = [];
-  for (let i = 0; i < 8; i++) tries.push((await post("/v1/link/claim", { code: "000000", player, expiry: "100" })).status);
-  assert.ok(tries.includes(429));
 });
 
 test("over HTTP a key cannot play as its own player, and the relayer cannot be named as player", async () => {
