@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { scoreChain } from "../../../shared/src/score.ts";
+import { wordsFor } from "../game/dictionaries.ts";
+import { AWARDS, type Award, type PrintedChain } from "../game/types.ts";
+import { DrawingView } from "../draw/DrawingView.tsx";
+import { Oops, Sheet, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
+
+const AWARD_NAMES: Record<Award, string> = { drift: "Best drift", save: "Best save", prompt: "Best prompt" };
+
+const spell = (chain: PrintedChain, ids: number[]) => {
+  const words = wordsFor(chain.dictHash);
+  return ids.length ? ids.map((id) => words?.[id] ?? `#${id}`).join(" · ") : "(blank)";
+};
+
+export function Gallery() {
+  const game = useGame();
+  const { data, error } = useLoad(() => game.prints(), [], 10_000);
+  if (!data) return error ? <Oops error={error} /> : <Wait stage="Unrolling the prints" />;
+  return (
+    <>
+      <h2>The print</h2>
+      {!data.length && <p>No roll has printed yet.</p>}
+      <ul className="rolls">
+        {data.map((chain) => (
+          <li key={chain.id}>
+            <a href={`#/roll/${chain.id}`}>
+              <strong>Roll {chain.id}</strong>
+              <span>{spell(chain, chain.promptWords)}</span>
+              <span>→ {spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function Roll({ id }: { id: string }) {
+  const game = useGame();
+  const { error: actionError, run, stage } = useAction();
+  const [voted, setVoted] = useState<Partial<Record<Award, number>>>({});
+  const [reported, setReported] = useState<number[]>([]);
+  const state = useLoad(async () => ({
+    chain: await game.print(id),
+    tally: await game.tally(id).catch(() => null),
+    hidden: await game.hiddenPages().catch(() => new Set<string>()),
+  }), [id]);
+  if (!state.data) return state.error ? <Oops error={state.error} /> : <Wait stage="Printing the roll" />;
+  const { chain, tally, hidden } = state.data;
+  const me = game.player();
+  const points = scoreChain(chain);
+  const pages = String(1 + chain.drawings.length * 2);
+
+  const votes = (step: number, awards: Award[]) => (
+    <div className="awards">
+      {awards.map((award) => (
+        <button key={award} className="ghost" aria-pressed={voted[award] === step} disabled={!me || !!stage}
+          onClick={() => run(async () => { await game.vote(id, award, step); setVoted((v) => ({ ...v, [award]: step })); state.reload(); })}>
+          {AWARD_NAMES[award]} {tally?.[award][step] ?? 0}
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <>
+      <h2>Roll {id}</h2>
+      <p><a href={`#/verify/${id}`}>Verify this roll</a>{!me && " · connect under Account to vote"}</p>
+      <Sheet from={who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
+        <p className="received">{spell(chain, chain.promptWords)}</p>
+        {votes(0, [AWARDS[2]!])}
+      </Sheet>
+      {chain.drawings.map((d) => (
+        <div key={d.step}>
+          <Sheet from={who(d.drawer, me)} to="reader" page={`${d.step + 1}/${pages}`}>
+            {hidden.has(`${id}:${d.step}`) || reported.includes(d.step) ? <p>This page was reported and is hidden.</p>
+              : d.strokes ? <DrawingView strokes={d.strokes} label={`Drawing at step ${d.step}`} replayable />
+              : <p>Blank page: the drawer missed the deadline.</p>}
+            {votes(d.step, ["drift"])}
+            {d.strokes && !reported.includes(d.step) && (
+              <button className="ghost danger" onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
+                Report drawing
+              </button>
+            )}
+          </Sheet>
+          {d.readings.map((r, i) => (
+            <Sheet key={i} from={who(r.player, me)} to={i === 0 ? "next drawer" : "side branch"} page={`${d.step + 2}/${pages}`}>
+              <p className="received">{spell(chain, r.words)}</p>
+              {i === 0 && votes(d.step + 1, ["save"])}
+            </Sheet>
+          ))}
+        </div>
+      ))}
+      <section className="sheet">
+        <h3>Points</h3>
+        {points.size === 0 && <p>Nobody scored on this one. That is some drift.</p>}
+        <table><tbody>
+          {[...points].map(([player, p]) => <tr key={player}><th>{who(player, me)}</th><td>relay {p.relay}</td><td>rarity {p.rarity}</td></tr>)}
+        </tbody></table>
+      </section>
+      <Oops error={actionError} />
+    </>
+  );
+}
+
+export function Verify({ id }: { id: string }) {
+  const game = useGame();
+  const { data, error } = useLoad(() => game.verify(id), [id]);
+  if (!data) return error ? <Oops error={error} /> : <Wait stage="Checking signatures and hashes" />;
+  return (
+    <section className="sheet">
+      <h2>Verify roll {id}</h2>
+      <p>No wallet needed. Card randomness comes from FHE.rand, trusted to the KMS threshold; it is not a VRF.</p>
+      <ul className="checks">
+        {data.map((c, i) => <li key={i} data-ok={c.ok}><b>{c.ok ? "PASS" : "FAIL"}</b> {c.label}<small>{c.detail}</small></li>)}
+      </ul>
+      <a href={`#/roll/${id}`}>Back to the roll</a>
+    </section>
+  );
+}
