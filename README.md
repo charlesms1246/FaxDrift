@@ -75,8 +75,8 @@ Covered by tests in `contracts/test`:
 
 | Contract | Address |
 |---|---|
-| FaxDrift | [`0xD54d7A31215E1371Bb81098eC057d336E932ec16`](https://sepolia.etherscan.io/address/0xD54d7A31215E1371Bb81098eC057d336E932ec16) |
-| StakedRooms | [`0x6E640A85795F38f4897499d4DC4e11D10e8b8CF0`](https://sepolia.etherscan.io/address/0x6E640A85795F38f4897499d4DC4e11D10e8b8CF0) |
+| FaxDrift | [`0xDaE9E4d9CDcfFdeA0a0E7b9d16bF26555A7C26aA`](https://sepolia.etherscan.io/address/0xDaE9E4d9CDcfFdeA0a0E7b9d16bF26555A7C26aA) |
+| StakedRooms | [`0x50baa7b9E7ec4bf32c36fFD0a6392c33d4B50974`](https://sepolia.etherscan.io/address/0x50baa7b9E7ec4bf32c36fFD0a6392c33d4B50974) |
 
 Sources are verified on Sourcify (exact match), libraries included. Full record: `contracts/deployments/sepolia.json`.
 
