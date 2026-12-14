@@ -25,6 +25,8 @@ const MAX_STATUSES = 20_000;
 /** Per-transaction gas cap on Sepolia (EIP-7825). */
 const TX_GAS_CAP = 16_700_000n;
 
+const MAX_QUEUED_PER_PLAYER = 24;
+
 export class Relayer {
   private queue: { id: string; move: Move; retried?: boolean }[] = [];
   private statuses = new Map<string, MoveStatus>();
@@ -61,6 +63,11 @@ export class Relayer {
       throw new BadRequest("bad signature");
     }
     if (signer !== move.sessionKey) throw new BadRequest("bad signature");
+    // The contract skips the signature check when the sender is the player, which here is the relayer.
+    if (move.player.toLowerCase() === this.opts.walletClient.account!.address.toLowerCase()) throw new BadRequest("bad player");
+    if (this.queue.filter((q) => q.move.player === move.player).length >= MAX_QUEUED_PER_PLAYER) {
+      throw new BadRequest("too many moves waiting");
+    }
     const key = `${move.player}:${move.nonce}`;
     if (this.pending.has(key)) throw new BadRequest("move already queued");
     if (this.queue.length >= this.opts.maxQueue) throw new BadRequest("relayer is busy, try again");
@@ -151,10 +158,12 @@ export class Relayer {
         return;
       }
       for (const g of good) if (g.move.sealedDrawing !== "0x") await blobs.put(g.move.sealedDrawing);
+      const reserved = gas * maxFeePerGas;
+      budget.record(reserved);
       const hash = await walletClient.writeContract({ ...call, gas, chain: walletClient.chain });
       for (const g of good) this.setStatus(g.id, { status: "sent", txHash: hash });
       const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
-      budget.record(receipt.gasUsed * receipt.effectiveGasPrice);
+      budget.record(receipt.gasUsed * receipt.effectiveGasPrice - reserved);
       const results = parseEventLogs({
         abi: moveAbi, eventName: "MoveResult",
         logs: receipt.logs.filter((l) => l.address.toLowerCase() === contract.toLowerCase()),

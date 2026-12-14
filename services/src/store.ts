@@ -52,6 +52,7 @@ export class Reports {
 
   private note(page: string, source: string): boolean {
     let sources = this.seen.get(page);
+    if (!sources && this.seen.size >= 5000) return false;
     if (!sources) this.seen.set(page, (sources = new Set()));
     if (sources.has(source) || sources.size >= this.threshold) return false;
     sources.add(source);

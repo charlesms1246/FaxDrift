@@ -12,7 +12,7 @@ import { createRelayerServer } from "./http.ts";
 import { every } from "./loop.ts";
 import { Links } from "./links.ts";
 import { paymentLogs, Payments, stakedAbi, type Table } from "./payments.ts";
-import { Budget } from "./limits.ts";
+import { Budget, DailyCap } from "./limits.ts";
 import { Relayer } from "./relayer.ts";
 import { Indexer, Stats } from "./stats.ts";
 import { BlobStore, Reports } from "./store.ts";
@@ -33,6 +33,8 @@ const account = privateKeyToAccount(envKey("RELAYER_PRIVATE_KEY"), { nonceManage
 const publicClient = createPublicClient({ chain, transport: http(rpcUrl) });
 const walletClient = createWalletClient({ chain, transport: http(rpcUrl), account });
 const budget = new Budget(parseEther(env("DAILY_BUDGET_ETH", "0.1")));
+// The keeper has its own, so spam aimed at the relayer cannot stop rounds and payouts.
+const keeperBudget = new Budget(parseEther(env("KEEPER_DAILY_BUDGET_ETH", "0.1")));
 const blobs = new BlobStore(join(dataDir, "blobs"));
 const reports = new Reports(join(dataDir, "reports.jsonl"));
 const votes = new Votes(join(dataDir, "votes.jsonl"));
@@ -55,10 +57,10 @@ if (process.env.KEEPER_PRIVATE_KEY) {
   const send = async (call: object, label: string) => {
       const gas = await publicClient.estimateContractGas(call as never);
       const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
-      if (!budget.allows(gas * maxFeePerGas)) throw new Error("daily gas budget reached");
+      if (!keeperBudget.allows(gas * maxFeePerGas)) throw new Error("daily gas budget reached");
       const hash = await keeperWallet.writeContract({ ...(call), gas, chain } as never);
       const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
-      budget.record(receipt.gasUsed * receipt.effectiveGasPrice);
+      keeperBudget.record(receipt.gasUsed * receipt.effectiveGasPrice);
       if (receipt.status !== "success") throw new Error(`${label} reverted`);
   };
   const keeper = new Keeper({
@@ -96,10 +98,15 @@ if (botKeys.length) {
     const botAccount = privateKeyToAccount(key as Hex);
     return { account: botAccount, fhe: fheFor(createWalletClient({ chain, transport: http(rpcUrl), account: botAccount })) };
   });
+  // However many rooms strangers open, bots stop spending after this many moves a day.
+  const botMoves = new DailyCap(Number(env("BOT_DAILY_MOVES", "300")));
   const runner = new BotRunner({
     game, bots, contract, chainId,
     relayer: account.address,
-    submit: (move) => relayer.enqueue(move),
+    submit: async (move) => {
+      if (!botMoves.take("bots")) throw new Error("bot move limit reached");
+      return relayer.enqueue(move);
+    },
     drawing: (hash) => blobs.get(hash),
     doodle: (word) => doodleFor(word),
     floodSeats: Number(env("BOT_FLOOD_SEATS", "12")),

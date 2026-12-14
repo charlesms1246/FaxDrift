@@ -1,10 +1,11 @@
+import { gameAbi } from "./chain.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { recoverTypedDataAddress, type Hex, type PublicClient, type WalletClient } from "viem";
 import { Award, eip712Domain, voteTypes } from "../../shared/src/codec.ts";
 import { moveAbi } from "./abi.ts";
 import { BadRequest, address, bytes, move, object, uint } from "./parse.ts";
 import type { Relayer } from "./relayer.ts";
-import { RateLimit, type Budget } from "./limits.ts";
+import { DailyCap, networkKey, RateLimit, type Budget } from "./limits.ts";
 import type { BlobStore, Reports } from "./store.ts";
 import type { Votes } from "./votes.ts";
 import type { Links } from "./links.ts";
@@ -48,6 +49,12 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 export function createRelayerServer(d: ServerDeps): Server {
   const reads = new RateLimit(120, 10);
+  // Per-address limits fall to anyone with many addresses, so there are ceilings across all clients too.
+  const allWrites = new RateLimit(60, 5);
+  const allSponsored = new RateLimit(20, 1 / 30);
+  const movesByPlayer = new DailyCap(200);
+  const movesByNetwork = new DailyCap(600);
+  const sponsoredByNetwork = new DailyCap(20);
   const writes = new RateLimit(20, 1);
   const sponsored = new RateLimit(4, 1 / 60);
   // Codes are six digits, so guessing has to stay slow.
@@ -56,12 +63,12 @@ export function createRelayerServer(d: ServerDeps): Server {
   const clientIp = (req: IncomingMessage) => {
     // The last hop is the one appended by our own proxy; earlier entries are client-controlled.
     const forwarded = d.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "";
-    return forwarded || req.socket.remoteAddress || "unknown";
+    return networkKey(forwarded || req.socket.remoteAddress || "unknown");
   };
 
   /** Delegation and revocation cost gas, so they are rate limited harder and count against the budget. */
   async function sponsor(functionName: "delegate" | "revoke", args: readonly unknown[], ip: string) {
-    if (!sponsored.take(ip)) return { status: 429, body: { error: "slow down" } };
+    if (!sponsored.take(ip) || !sponsoredByNetwork.take(ip) || !allSponsored.take("all")) return { status: 429, body: { error: "slow down" } };
     const call = { address: d.contract, abi: moveAbi, functionName, args, account: d.walletClient.account! } as never;
     let gas: bigint;
     try {
@@ -75,6 +82,9 @@ export function createRelayerServer(d: ServerDeps): Server {
     const txHash = await d.walletClient.writeContract({ ...(call as object), gas, chain: d.walletClient.chain } as never);
     return { status: 200, body: { txHash } };
   }
+
+  const chainOf = (chainId: bigint) =>
+    d.publicClient.readContract({ address: d.contract, abi: gameAbi, functionName: "chain", args: [chainId] }) as Promise<{ printed: boolean; length: number }>;
 
   async function castVote(raw: unknown) {
     const v = object(raw);
@@ -94,6 +104,7 @@ export function createRelayerServer(d: ServerDeps): Server {
       address: d.contract, abi: moveAbi, functionName: "delegationExpiry", args: [voter, sessionKey],
     })) as bigint;
     if (expiry < BigInt(Math.floor(Date.now() / 1000))) throw new BadRequest("session expired");
+    if (!(await chainOf(chainId)).printed) throw new BadRequest("this roll has not printed");
     await d.votes.cast({ chainId: chainId.toString(), award, step, voter });
     return { status: 200, body: { ok: true } };
   }
@@ -139,9 +150,20 @@ export function createRelayerServer(d: ServerDeps): Server {
       if (m) return { status: 200, body: d.stats.player(address(m[1], "player"), now) };
     }
     if (req.method === "POST") {
-      if (!writes.take(ip)) return { status: 429, body: { error: "slow down" } };
+      if (!writes.take(ip) || !allWrites.take("all")) return { status: 429, body: { error: "slow down" } };
       const body = await readBody(req);
-      if (path === "/v1/moves") return { status: 200, body: { id: await d.relayer.enqueue(move(object(body).move)) } };
+      if (path === "/v1/moves") {
+        const signed = move(object(body).move);
+        // Players act through delegated session keys; a throwaway key may not play for free as itself.
+        if (signed.player === signed.sessionKey) throw new BadRequest("use a session key");
+        const expiry = (await d.publicClient.readContract({
+          address: d.contract, abi: moveAbi, functionName: "delegationExpiry", args: [signed.player, signed.sessionKey],
+        })) as bigint;
+        if (expiry < BigInt(Math.floor(Date.now() / 1000))) throw new BadRequest("session expired");
+        if (!movesByNetwork.take(ip) || !movesByPlayer.take(signed.player)) return { status: 429, body: { error: "daily move limit reached" } };
+        const id = await d.relayer.enqueue(signed);
+        return { status: 200, body: { id } };
+      }
       if (path === "/v1/votes") return castVote(body);
       const b = object(body);
       if (path === "/v1/link") {
@@ -172,6 +194,7 @@ export function createRelayerServer(d: ServerDeps): Server {
         const chainId = uint(b.chainId, "chainId", 64);
         const step = uint(b.step, "step", 8);
         const reason = typeof b.reason === "string" ? b.reason.slice(0, 200) : "";
+        if (step >= BigInt((await chainOf(chainId)).length)) throw new BadRequest("unknown page");
         await d.reports.add(`${chainId}:${step}`, ip, reason);
         return { status: 200, body: { ok: true } };
       }

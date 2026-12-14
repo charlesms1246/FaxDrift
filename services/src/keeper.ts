@@ -72,7 +72,9 @@ export class Keeper {
           return;
         }
         const handles = [...(await game.handlesOf(id))];
-        ready.push({ id, ...(await publicDecrypt(handles)) });
+        // A chain where every page was missed has nothing to decrypt.
+        const revealed = handles.length ? await publicDecrypt(handles) : { cleartexts: "0x" as Hex, proof: "0x" as Hex };
+        ready.push({ id, ...revealed });
       });
     }
     await this.finalize(ready);

@@ -191,3 +191,13 @@ test("link endpoints pair over HTTP and slow down guessing", async () => {
   for (let i = 0; i < 8; i++) tries.push((await post("/v1/link/claim", { code: "000000", player, expiry: "100" })).status);
   assert.ok(tries.includes(429));
 });
+
+test("over HTTP a key cannot play as its own player, and the relayer cannot be named as player", async () => {
+  const self = await signed({ player: session.address });
+  const res = await fetch(`${base}/v1/moves`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ move: self }, (_, v) => (typeof v === "bigint" ? v.toString() : v)),
+  });
+  assert.equal(res.status, 400);
+  await assert.rejects(relayer.enqueue(await signed({ player: account.address })), BadRequest);
+});
