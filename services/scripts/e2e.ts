@@ -1,7 +1,8 @@
 /**
  * Plays one hosted room against a local FHE test chain: a scripted person with no ETH and three bots,
  * through the real relayer, keeper and contract. Only the person's moves are given as input.
- * Usage: CONTRACT=0x.. RPC_URL=http://127.0.0.1:8546 node --experimental-strip-types scripts/e2e.ts
+ * Usage: CONTRACT=0x.. RPC_URL=http://127.0.0.1:8545 node --experimental-strip-types scripts/e2e.ts
+ * With LIVE=1 it plays on Sepolia: keys come from the environment (node --env-file=...) and gas is spent.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -18,12 +19,13 @@ import { gameAbi, gameReader } from "../src/chain.ts";
 import { createFhe } from "../src/fhe.ts";
 import { scribble } from "../src/bots.ts";
 
-const rpcUrl = process.env.RPC_URL ?? "http://127.0.0.1:8546";
+const live = process.env.LIVE === "1";
+const rpcUrl = process.env.RPC_URL ?? (live ? "https://ethereum-sepolia-rpc.publicnode.com" : "http://127.0.0.1:8545");
 const contract = process.env.CONTRACT as Hex;
 assert.ok(contract, "set CONTRACT");
-const chainId = 31337;
-const chain = defineChain({ id: chainId, name: "local", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
-const publicClient = createPublicClient({ chain, transport: http(rpcUrl), pollingInterval: 200 });
+const chainId = live ? 11155111 : 31337;
+const chain = defineChain({ id: chainId, name: live ? "sepolia" : "local", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
+const publicClient = createPublicClient({ chain, transport: http(rpcUrl), pollingInterval: live ? 4000 : 200 });
 const port = 8790;
 const api = `http://127.0.0.1:${port}`;
 
@@ -33,22 +35,25 @@ const key = (i: number) => `0x${Buffer.from(funded(i).getHdKey().privateKey!).to
 
 const player = privateKeyToAccount(generatePrivateKey());
 const session = privateKeyToAccount(generatePrivateKey());
-const botKeys = [generatePrivateKey(), generatePrivateKey(), generatePrivateKey()];
+const botKeys = live ? process.env.BOT_PRIVATE_KEYS!.split(",") : [generatePrivateKey(), generatePrivateKey(), generatePrivateKey()];
+const relayerKey = live ? process.env.RELAYER_PRIVATE_KEY! : key(11);
+const keeperKey = live ? process.env.KEEPER_PRIVATE_KEY! : key(12);
+const patience = live ? 6 : 1;
 
 const service = spawn("node", ["--experimental-strip-types", "src/main.ts"], {
   cwd: new URL("..", import.meta.url).pathname,
   stdio: ["ignore", "inherit", "inherit"],
   env: {
     ...process.env, RPC_URL: rpcUrl, CHAIN_ID: String(chainId), CONTRACT: contract, PORT: String(port),
-    DATA_DIR: await mkdtemp(join(tmpdir(), "fd-e2e-")), RELAYER_PRIVATE_KEY: key(11), KEEPER_PRIVATE_KEY: key(12),
-    BOT_PRIVATE_KEYS: botKeys.join(","), BOT_JOIN_MS: "0", TICK_MS: "1000", BATCH_MS: "700", DAILY_BUDGET_ETH: "100",
+    DATA_DIR: await mkdtemp(join(tmpdir(), "fd-e2e-")), RELAYER_PRIVATE_KEY: relayerKey, KEEPER_PRIVATE_KEY: keeperKey,
+    BOT_PRIVATE_KEYS: botKeys.join(","), BOT_JOIN_MS: "0", TICK_MS: live ? "6000" : "1000", BATCH_MS: live ? "3000" : "700", DAILY_BUDGET_ETH: live ? "0.1" : "100",
   },
 });
 process.on("exit", () => service.kill());
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(label: string, fn: () => Promise<T | undefined | false>, ms = 90_000): Promise<T> {
-  const end = Date.now() + ms;
+  const end = Date.now() + ms * patience;
   while (Date.now() < end) {
     const v = await fn().catch(() => undefined);
     if (v) return v;
@@ -66,7 +71,7 @@ async function post(path: string, body: unknown) {
 const config = await until("relayer up", async () => (await fetch(`${api}/v1/config`)).json() as Promise<{ relayer: Hex }>);
 const game = gameReader(publicClient, contract);
 const playerWallet = createWalletClient({ chain, transport: http(rpcUrl), account: player });
-const fhe = createFhe({ publicClient, walletClient: playerWallet, contract, rpcUrl, local: true });
+const fhe = createFhe({ publicClient, walletClient: playerWallet, contract, rpcUrl, local: !live });
 const domain = eip712Domain(chainId, contract);
 
 const expiry = BigInt(Number((await publicClient.getBlock()).timestamp) + 86_400);
@@ -91,6 +96,7 @@ async function play(kind: number, target: bigint, step: number, parts: Partial<M
 }
 
 const zero = `0x${"00".repeat(32)}` as Hex;
+const startBlock = await publicClient.getBlockNumber();
 const roomsBefore = await game.roomCount();
 await play(MoveKind.CreateRoom, 0n, 0, {
   data: encodeAbiParameters(
@@ -134,8 +140,22 @@ for (let step = 0; step < 4; step++) {
   }
 }
 await until("all chains settled", async () => (await Promise.all(chains.map((c) => game.chain(c)))).every((c) => c.settled), 180_000);
-const logs = await publicClient.getLogs({ address: contract, fromBlock: 0n });
+const logs = await publicClient.getLogs({ address: contract, fromBlock: startBlock });
 const points = parseEventLogs({ abi: parseAbi(["event Points(uint256 indexed chainId, address indexed player, uint32 relay, uint32 rarity)"]), logs });
+if (live) {
+  // Gas per transaction, for the gas table.
+  const all = parseEventLogs({ abi: parseAbi([
+    "event MoveResult(uint256 index, address player, uint64 nonce, bool ok, bytes4 errorSelector)",
+    "event ChainPrinted(uint256 indexed chainId)", "event ChainScored(uint256 indexed chainId)",
+    "event PageSubmitted(uint256 indexed chainId, uint8 step, address indexed player, uint8 kind)",
+  ]), logs });
+  for (const hash of new Set(all.map((l) => l.transactionHash))) {
+    const r = await publicClient.getTransactionReceipt({ hash });
+    const names = all.filter((l) => l.transactionHash === hash).map((l) => (l.eventName === "PageSubmitted" ? `kind${l.args.kind}` : l.eventName));
+    const count = [...new Set(names)].map((n) => `${n}x${names.filter((x) => x === n).length}`).join(" ");
+    console.log("GAS", hash, r.gasUsed, count);
+  }
+}
 console.log("OK: room settled;", chains.length, "chains scored;", points.filter((p) => chains.includes(p.args.chainId)).length, "point rows");
 await publicClient.readContract({ address: contract, abi: gameAbi, functionName: "roomCount" });
 process.exit(0);
