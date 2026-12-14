@@ -75,10 +75,23 @@ export class Keeper {
         ready.push({ id, ...(await publicDecrypt(handles)) });
       });
     }
+    await this.finalize(ready);
+  }
+
+  /** One transaction if it fits; otherwise split, so a single bad chain cannot hold back the rest. */
+  private async finalize(ready: { id: bigint; cleartexts: Hex; proof: Hex }[]): Promise<void> {
     if (!ready.length) return;
-    await this.attempt(`finalize ${ready.map((r) => r.id).join(",")}`, async () => {
-      await write("finalize", [ready.map((r) => r.id), ready.map((r) => r.cleartexts), ready.map((r) => r.proof)]);
+    try {
+      await this.deps.write("finalize", [ready.map((r) => r.id), ready.map((r) => r.cleartexts), ready.map((r) => r.proof)]);
       for (const r of ready) this.doneChains.add(r.id);
-    });
+    } catch (e) {
+      if (ready.length === 1) {
+        console.error(`keeper: finalize ${ready[0]!.id} failed:`, (e as { shortMessage?: string }).shortMessage ?? e);
+        return;
+      }
+      const half = Math.ceil(ready.length / 2);
+      await this.finalize(ready.slice(0, half));
+      await this.finalize(ready.slice(half));
+    }
   }
 }

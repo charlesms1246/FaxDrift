@@ -36,11 +36,12 @@ async function signed(over: Partial<Move> = {}): Promise<Move> {
 
 const sent: bigint[][] = [];
 let rejectNonce = -1n;
+let gasPerMove = 80_000n;
 const publicClient = {
   simulateContract: async ({ args }: { args: [Move] }) => {
     if (args[0].nonce === rejectNonce) throw Object.assign(new Error("boom"), {});
   },
-  estimateContractGas: async () => 1_000_000n,
+  estimateContractGas: async ({ args }: { args: [Move[]] }) => gasPerMove * BigInt(args[0].length),
   estimateFeesPerGas: async () => ({ maxFeePerGas: 10n }),
   waitForTransactionReceipt: async () => ({
     status: "success", gasUsed: 900_000n, effectiveGasPrice: 10n,
@@ -96,6 +97,9 @@ test("a batch of 12 goes out as one transaction and each move gets its own resul
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.length, 12);
   assert.equal(relayer.status(ids[0]!)!.status, "applied");
+  // A move rejected inside a batch gets exactly one more try.
+  assert.equal(relayer.status(ids[11]!)!.status, "queued");
+  await relayer.flush();
   assert.equal(relayer.status(ids[11]!)!.status, "failed");
 });
 
@@ -104,7 +108,18 @@ test("drawing moves are capped per batch", async () => {
   for (let n = 0n; n < 6n; n++) await relayer.enqueue(await signed({ nonce: 100n + n, kind: 6 }));
   await relayer.flush();
   await relayer.flush();
-  assert.deepEqual(sent.map((s) => s.length), [4, 2]);
+  assert.deepEqual(sent.map((s) => s.length), [3, 3]);
+});
+
+test("a batch over the transaction gas cap is split and nothing is lost", async () => {
+  sent.length = 0;
+  gasPerMove = 7_000_000n;
+  const ids = await Promise.all([200n, 201n, 202n].map(async (nonce) => relayer.enqueue(await signed({ nonce }))));
+  await relayer.flush();
+  await relayer.flush();
+  gasPerMove = 80_000n;
+  assert.deepEqual(sent.map((s) => s.length), [2, 1]);
+  assert.ok(ids.every((id) => relayer.status(id)!.status === "applied"));
 });
 
 test("a simulation that errors unexpectedly fails the batch without sending", async () => {

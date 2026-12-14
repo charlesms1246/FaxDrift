@@ -22,16 +22,18 @@ export interface RelayerOptions {
 }
 
 const MAX_STATUSES = 20_000;
+/** Per-transaction gas cap on Sepolia (EIP-7825). */
+const TX_GAS_CAP = 16_700_000n;
 
 export class Relayer {
-  private queue: { id: string; move: Move }[] = [];
+  private queue: { id: string; move: Move; retried?: boolean }[] = [];
   private statuses = new Map<string, MoveStatus>();
   private pending = new Set<string>();
   private busy = false;
   private opts: Required<RelayerOptions>;
 
   constructor(options: RelayerOptions) {
-    this.opts = { maxMoves: 12, maxDrawings: 4, maxQueue: 500, ...options };
+    this.opts = { maxMoves: 12, maxDrawings: 3, maxQueue: 500, ...options };
   }
 
   status(id: string): MoveStatus | undefined {
@@ -84,8 +86,8 @@ export class Relayer {
     }
   }
 
-  private take(): { id: string; move: Move }[] {
-    const batch: { id: string; move: Move }[] = [];
+  private take(): { id: string; move: Move; retried?: boolean }[] {
+    const batch: { id: string; move: Move; retried?: boolean }[] = [];
     let drawings = 0;
     while (this.queue.length && batch.length < this.opts.maxMoves) {
       if (this.queue[0]!.move.kind === MoveKind.SubmitDrawing) {
@@ -121,12 +123,28 @@ export class Relayer {
       }
       if (!good.length) return;
       const { publicClient, walletClient, contract, budget, blobs } = this.opts;
-      const call = {
-        address: contract, abi: moveAbi, functionName: "submitBatch",
-        args: [good.map((g) => g.move)], account: walletClient.account!,
-      } as const;
+      const callFor = (list: typeof good) => ({
+        address: contract, abi: moveAbi, functionName: "submitBatch" as const,
+        args: [list.map((g) => g.move)] as const, account: walletClient.account!,
+      });
+      // Shrink until the batch fits in one transaction; what is cut goes first in the next one.
+      let gas: bigint;
+      for (;;) {
+        try {
+          gas = await publicClient.estimateContractGas(callFor(good));
+          if (gas <= TX_GAS_CAP) break;
+          if (good.length === 1) throw new Error("move does not fit in a transaction");
+        } catch (e) {
+          if (good.length === 1) throw e;
+        }
+        const cut = good.pop()!;
+        unsettled.delete(cut);
+        this.queue.unshift(cut);
+      }
       // A failed move is caught inside the contract, so estimates can run low: leave head room.
-      const gas = ((await publicClient.estimateContractGas(call)) * 13n) / 10n;
+      const limit = (gas * 13n) / 10n;
+      gas = limit > TX_GAS_CAP ? TX_GAS_CAP : limit;
+      const call = callFor(good);
       const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
       if (!budget.allows(gas * maxFeePerGas)) {
         for (const g of good) settle(g, { status: "failed", error: "daily gas budget reached" });
@@ -143,7 +161,13 @@ export class Relayer {
       });
       good.forEach((g, i) => {
         const ok = receipt.status === "success" && results.find((r) => r.args.index === BigInt(i))?.args.ok === true;
-        settle(g, ok ? { status: "applied", txHash: hash } : { status: "failed", txHash: hash, error: "rejected on-chain" });
+        if (ok) settle(g, { status: "applied", txHash: hash });
+        else if (!g.retried && receipt.status === "success") {
+          // It passed on its own, so it most likely ran into the batch's FHE compute limit.
+          unsettled.delete(g);
+          this.queue.unshift({ ...g, retried: true });
+          this.setStatus(g.id, { status: "queued" });
+        } else settle(g, { status: "failed", txHash: hash, error: "rejected on-chain" });
       });
     } catch (e) {
       console.error("batch failed:", e instanceof BaseError ? e.shortMessage : e);

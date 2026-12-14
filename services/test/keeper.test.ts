@@ -169,3 +169,19 @@ test("after the launch flood, bots hold one seat per five people", async () => {
   await runner.tick();
   assert.equal(sent.length, 0);
 });
+
+test("a finalize that does not fit is split", async () => {
+  const w = world({ round: 4 });
+  for (let i = 1n; i <= 4n; i++) w.chains.set(i, chainView({ printed: true }));
+  const done: bigint[][] = [];
+  const keeper = new Keeper({
+    game: w.game, publicDecrypt: async () => ({ cleartexts: "0x", proof: "0x" }),
+    write: async (_, a) => {
+      const ids = a[0] as bigint[];
+      if (ids.length > 2 || ids.includes(3n)) throw new Error("too big");
+      done.push(ids);
+    },
+  });
+  await keeper.tick();
+  assert.deepEqual(done, [[1n, 2n], [4n]]);
+});
