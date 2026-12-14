@@ -2,6 +2,7 @@ import { ZamaSDK, cleartext } from "@zama-fhe/sdk";
 import { hardhat, sepolia as fheSepolia } from "@zama-fhe/sdk/chains";
 import { createConfig } from "@zama-fhe/sdk/viem";
 import { web } from "@zama-fhe/sdk/web";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   createPublicClient, createWalletClient, custom, getAddress, http, isAddress, parseEventLogs,
   type EIP1193Provider, type Hex, type Log, type PublicClient, type WalletClient,
@@ -10,6 +11,7 @@ import { foundry, sepolia } from "viem/chains";
 import { gameAbi, kmsAbi } from "./abi.ts";
 import { ChainGame, type ChainDeps, type Fhe, type Wallet } from "./chain.ts";
 import { relayerApi } from "./relayer.ts";
+import { localFheChain } from "../../../shared/src/localchain.ts";
 import { sealedInCalldata } from "./calldata.ts";
 
 const LOG_RANGE = 9_000n;
@@ -48,6 +50,9 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
   const contract = getAddress(claimed);
   const publicClient = createPublicClient({ chain: network.viem, transport: http(rpcUrl) }) as PublicClient;
 
+  // The built-in preset for a local chain carries the wrong gateway-side addresses.
+  const fheChain = network.viem.id === foundry.id ? await localFheChain(publicClient as never, hardhat) : network.fhe;
+
   const relayerAddress = async () => {
     const now = await api.config().catch(() => null);
     return typeof now?.relayer === "string" && isAddress(now.relayer) ? getAddress(now.relayer) : null;
@@ -69,7 +74,7 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
   const sdkFor = (walletClient: WalletClient, ethereum?: EIP1193Provider) => {
     const options = {
       publicClient, walletClient, ...(ethereum ? { ethereum } : {}),
-      chains: [network.fhe], relayers: { [network.fhe.id]: network.transport() },
+      chains: [fheChain], relayers: { [fheChain.id]: network.transport() },
     };
     return new ZamaSDK(createConfig(options as unknown as Parameters<typeof createConfig>[0]));
   };
@@ -92,24 +97,41 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
     },
   };
 
-  const connectWallet = async (): Promise<Wallet> => {
+  const injected = async () => {
     const ethereum = (window as { ethereum?: EIP1193Provider }).ethereum;
     if (!ethereum) throw new Error("No wallet found in this browser");
     const [account] = await ethereum.request({ method: "eth_requestAccounts" });
     if (!account) throw new Error("No account was shared");
     const client = createWalletClient({ account, chain: network.viem, transport: custom(ethereum) });
     if ((await client.getChainId()) !== network.viem.id) await client.switchChain({ id: network.viem.id });
+    return { client: client as WalletClient, address: getAddress(account), ethereum };
+  };
+
+  /** Development on a local chain only: a throwaway key per tab, so no real wallet is ever touched. */
+  const burner = async () => {
+    const stored = sessionStorage.getItem("faxdrift:burner") as Hex | null;
+    const key = stored ?? generatePrivateKey();
+    sessionStorage.setItem("faxdrift:burner", key);
+    const account = privateKeyToAccount(key);
+    await publicClient.request({ method: "hardhat_setBalance", params: [account.address, "0xde0b6b3a7640000"] } as never);
+    const client = createWalletClient({ account, chain: network.viem, transport: http(rpcUrl) });
+    return { client: client as WalletClient, address: account.address, ethereum: undefined };
+  };
+
+  const connectWallet = async (): Promise<Wallet> => {
+    const { client, address, ethereum } = import.meta.env.DEV && network.viem.id === foundry.id ? await burner() : await injected();
+    const account = client.account!;
     sdk.dispose();
     sdk = sdkFor(client, ethereum);
     return {
-      address: getAddress(account),
+      address,
       signTypedData: (data) => client.signTypedData({ account, ...data } as never),
       advance: async (roomId) => {
-        const hash = await client.writeContract({ address: contract, abi: gameAbi, functionName: "advance", args: [roomId] });
+        const hash = await client.writeContract({ account, chain: network.viem, address: contract, abi: gameAbi, functionName: "advance", args: [roomId] });
         await publicClient.waitForTransactionReceipt({ hash });
       },
       applyMove: async (move) => {
-        const hash = await client.writeContract({ address: contract, abi: gameAbi, functionName: "applyMove", args: [move] });
+        const hash = await client.writeContract({ account, chain: network.viem, address: contract, abi: gameAbi, functionName: "applyMove", args: [move] });
         const receipt = await publicClient.waitForTransactionReceipt({ hash });
         if (receipt.status !== "success") throw new Error("The transaction failed");
         return receipt.logs;

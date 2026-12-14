@@ -46,6 +46,8 @@ export interface PrintedChain {
   id: string;
   dictHash: Address;
   starter: string;
+  /** Pages in the chain, prompt included. */
+  length: number;
   promptCard: number[];
   promptWords: number[];
   drawings: PrintedDrawing[];

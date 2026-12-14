@@ -508,7 +508,7 @@ export class ChainGame implements Game {
       drawings.push({ step, drawer: page.author, card: cardOf(page.card), strokes, readings });
     }
     const chain: PrintedChain = {
-      id: chainId, dictHash: view.dictHash, starter: first.submitted ? first.author : "",
+      id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "",
       promptCard: cardOf(first.card), promptWords: unpackWords(clear(first.words)), drawings,
     };
     return { chain, decrypted, masks, settled: view.settled, sealedOk };

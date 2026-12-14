@@ -17,6 +17,8 @@ const production = (relayer: string) => ({
 
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
+  // The shared sources have their own node_modules; bundle one copy of each library.
+  resolve: { dedupe: ["viem", "fflate"] },
   server: { headers: isolation, fs: { allow: [".."] } },
   preview: { headers: production(loadEnv(mode, process.cwd()).VITE_RELAYER_URL ?? "") },
   worker: { format: "es" },

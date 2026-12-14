@@ -49,7 +49,7 @@ export function Roll({ id }: { id: string }) {
   const { chain, tally, hidden } = state.data;
   const me = game.player();
   const points = scoreChain(chain);
-  const pages = String(1 + chain.drawings.length * 2);
+  const pages = String(chain.length);
 
   const votes = (step: number, awards: Award[]) => (
     <div className="awards">

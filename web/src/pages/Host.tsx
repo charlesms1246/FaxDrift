@@ -16,7 +16,7 @@ function Form() {
   const [drawSecs, setDraw] = useState(90);
   const [readSecs, setRead] = useState(45);
   const [bots, setBots] = useState(true);
-  const [isPrivate, setPrivate] = useState(true);
+  const [isPrivate, setPrivate] = useState(false);
   const [level, setLevel] = useState<1 | 2>(2);
   const [packs, setPacks] = useState<Pack[]>([...PACKS]);
   const [custom, setCustom] = useState("");
@@ -27,7 +27,7 @@ function Form() {
       const filters: DictionaryFilters = { packs, level, custom: custom.split(",").map(sanitizeWord).filter(Boolean) };
       const { hash } = remember(filters);
       const inviteSecret = isPrivate ? newSecret() : "";
-      const id = await game.createRoom({ seats, drawSecs, readSecs, botsAllowed: bots, dictHash: hash, inviteSecret }, progress);
+      const id = await game.createRoom({ seats, drawSecs, readSecs, botsAllowed: bots && !isPrivate, dictHash: hash, inviteSecret }, progress);
       location.hash = roomLink(id, encodeFilters(filters), inviteSecret);
     });
   };
@@ -45,8 +45,8 @@ function Form() {
       <label>Seconds to read
         <input type="number" min={20} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
       </label>
-      <label className="check"><input type="checkbox" checked={bots} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
-      <label className="check"><input type="checkbox" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />Invite only</label>
+      <label className="check"><input type="checkbox" checked={bots && !isPrivate} disabled={isPrivate} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
+      <label className="check"><input type="checkbox" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
       <fieldset>
         <legend>Word packs</legend>
         {PACKS.map((pack) => (

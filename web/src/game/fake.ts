@@ -18,7 +18,6 @@ const shuffle = <T>(a: T[]) => {
 const randomMask = () => shuffle([0, 1, 2, 3, 4, 5, 6, 7]).slice(0, 3).reduce((m, i) => m | (1 << i), 0);
 
 interface Chain extends PrintedChain {
-  length: number;
   /** step of the next page to be written */
   step: number;
   words: number[];
@@ -292,7 +291,7 @@ export class FakeGame implements Game {
 
   private snapshot(c: Chain): PrintedChain {
     return structuredClone({
-      id: c.id, dictHash: c.dictHash, starter: c.starter,
+      id: c.id, dictHash: c.dictHash, starter: c.starter, length: c.length,
       promptCard: c.promptCard, promptWords: c.promptWords, drawings: c.drawings,
     });
   }
