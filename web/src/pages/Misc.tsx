@@ -47,7 +47,7 @@ export function About() {
         <a href="https://github.com/googlecreativelab/quickdraw-dataset" target="_blank" rel="noreferrer">Quick, Draw! dataset</a> by Google,
         licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>. The strokes are rescaled and re-encoded.
       </p>
-      <p><strong>Bots.</strong> A bot may read a drawing with a hosted vision model (NVIDIA Nemotron through OpenRouter). The drawing and its eight card words are sent there; nothing about you is.</p>
+      <p><strong>Bots.</strong> If the operator has switched it on, a bot reads a drawing with a hosted vision model (NVIDIA Nemotron through OpenRouter). The drawing and its eight card words are sent there before the roll prints, and a free model provider may keep them. Nothing about you is sent.</p>
       <p>{DISCLAIMER}</p>
     </section>
   );

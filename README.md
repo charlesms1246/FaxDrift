@@ -104,7 +104,7 @@ From one 4-seat room on Sepolia (one scripted player, three bots):
 - The daily reward budget is first come, first served: many accounts can use up a day of it.
 - Only the drawer's card is enforced. A drawer can still draw something unrelated.
 - A voted community prompt is public, so it earns no relay points.
-- A bot may send a drawing and its card words to a hosted vision model, if the operator has set one up.
+- If the operator sets a model key, bots send the drawings they read, with the card words, to a hosted vision model before the roll prints. A free model provider may log them. This is a server-wide switch, not a choice per room, and it is off without a key.
 - The relayer limits how many moves it pays for; a busy day can exhaust its budget.
 - The free hosting quota is per account, so it can be farmed with new accounts.
 - Not audited.
