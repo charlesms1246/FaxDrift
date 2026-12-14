@@ -8,7 +8,10 @@ import { pathToFileURL } from "node:url";
 import type { ChainReveal } from "../../shared/src/score";
 import { deployFaxDrift } from "../scripts/lib";
 
-export const Kind = { CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6, CreateTeamRoom: 7 };
+export const Kind = {
+  CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6, CreateTeamRoom: 7,
+  SubmitCode: 8,
+};
 const coder = ethers.AbiCoder.defaultAbiCoder();
 
 // the shared scorer is an ES module; load it natively rather than through the CommonJS test loader
@@ -145,6 +148,15 @@ export class World {
     });
   }
 
+  async code(p: Player, chainId: bigint, step: number, code: bigint[], real: bigint, owner = p.address) {
+    const input = fhevm.createEncryptedInput(this.address, this.relayer.address).addAddress(owner);
+    for (const part of code) input.add256(part);
+    const enc = await input.add128(real).encrypt();
+    return this.move(p, Kind.SubmitCode, chainId, step, {
+      handles: enc.handles.map((h) => ethers.hexlify(h)), inputProof: ethers.hexlify(enc.inputProof),
+    });
+  }
+
   /** Sends a batch through the relayer and returns the per-move results. */
   async batch(moves: Move[], label?: string) {
     const receipt = await (await this.game.connect(this.relayer).submitBatch(moves)).wait();
@@ -246,10 +258,10 @@ export class World {
   }
 }
 
-export const roomData = (o: Partial<{ seats: number; drawSecs: number; readSecs: number; invite: string; bots: boolean }> = {}) =>
+export const roomData = (o: Partial<{ seats: number; drawSecs: number; readSecs: number; invite: string; bots: boolean; lossy: boolean }> = {}) =>
   coder.encode(
-    ["uint8", "uint32", "uint32", "bytes32", "address", "bool"],
-    [o.seats ?? 4, o.drawSecs ?? 90, o.readSecs ?? 45, ethers.id("dict"), o.invite ?? ethers.ZeroAddress, o.bots ?? true],
+    ["uint8", "uint32", "uint32", "bytes32", "address", "bool", "bool"],
+    [o.seats ?? 4, o.drawSecs ?? 90, o.readSecs ?? 45, ethers.id("dict"), o.invite ?? ethers.ZeroAddress, o.bots ?? true, o.lossy ?? false],
   );
 export const inviteTypes = {
   Invite: [{ name: "roomId", type: "uint256" }, { name: "player", type: "address" }],

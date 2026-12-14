@@ -8,6 +8,7 @@ uint8 constant KIND_SKIP_TURN = 4;
 uint8 constant KIND_SUBMIT_WORDS = 5;
 uint8 constant KIND_SUBMIT_DRAWING = 6;
 uint8 constant KIND_CREATE_TEAM_ROOM = 7;
+uint8 constant KIND_SUBMIT_CODE = 8;
 
 /// @dev A drawing takes at most this many readers: the main one and two side readers.
 uint8 constant MAX_READERS = 3;
@@ -37,6 +38,7 @@ struct Room {
     bool teams; // two teams, two chains, one contract-drawn prompt
     uint8 steps; // pages per chain, also the number of rounds
     uint8 chains;
+    bool lossy; // drawings are 1,024-bit codes held as ciphertexts, not sealed strokes
 }
 
 /// @dev Extra rules of a pool; all zero for a plain one.
@@ -103,6 +105,7 @@ struct RoomView {
     bool botsAllowed;
     bytes32 dictHash;
     address inviteKey;
+    bool lossy;
 }
 
 struct ChainView {
@@ -151,6 +154,7 @@ struct State {
     mapping(address => mapping(uint256 => bytes32)) rewardPaidOn; // euint64, per UTC day
     mapping(uint256 => bytes32) totalPaidOn; // euint64, per UTC day
     mapping(uint32 => mapping(uint256 => uint64)) seeds; // community prompt of a pool and UTC day
+    mapping(uint64 => mapping(uint256 => bytes32[4])) codes; // euint256 drawing codes of lossy rooms
 }
 
 struct RewardConfig {

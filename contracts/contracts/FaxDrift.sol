@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.27;
 
-import {FHE, ebool, euint64, euint128, eaddress, externalEaddress, externalEuint64, externalEuint128} from
+import {FHE, ebool, euint64, euint128, eaddress, externalEaddress, externalEuint64, externalEuint128, euint256, externalEuint256} from
     "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
@@ -195,6 +195,7 @@ contract FaxDrift is
         uint8 kind = m.kind;
         if (kind == KIND_SUBMIT_WORDS) return _submitWords(m);
         if (kind == KIND_SUBMIT_DRAWING) return _submitDrawing(m);
+        if (kind == KIND_SUBMIT_CODE) return _submitCode(m);
         if (m.handles.length != 0 || m.sealedDrawing.length != 0) revert BadMove();
         if (kind == KIND_CREATE_ROOM) {
             RoomLib.create(_state, m.player, m.data, _feeFor(m.player), false, false);
@@ -326,6 +327,11 @@ contract FaxDrift is
         return PrintLib.handlesOf(_state, _id64(chainId));
     }
 
+    /// @notice The euint256 handles of a lossy drawing; all zero for any other page.
+    function codeOf(uint256 chainId, uint8 step) external view returns (bytes32[4] memory) {
+        return _state.codes[_id64(chainId)][step];
+    }
+
     function printable(uint256 chainId) external view returns (bool) {
         return PrintLib.printable(_state, _id64(chainId));
     }
@@ -342,7 +348,8 @@ contract FaxDrift is
             r.readSecs,
             r.botsAllowed,
             r.dictHash,
-            r.inviteKey
+            r.inviteKey,
+            r.lossy
         );
     }
 
@@ -515,6 +522,31 @@ contract FaxDrift is
         bytes32 sealedHash = keccak256(m.sealedDrawing);
         if (c.roomId != 0) RoomLib.submitDrawing(_state, chainId, step, m.player, key, real, sealedHash);
         else PoolLib.submitDrawing(_state, chainId, step, m.player, key, real, sealedHash);
+        emit PageSubmitted(chainId, step, m.player, m.kind);
+    }
+
+    /// @dev handles = [owner, four code words, real words]. Only hosted lossy rooms take codes.
+    function _submitCode(Move calldata m) private {
+        if (m.handles.length != 6 || m.inputProof.length == 0 || m.sealedDrawing.length != 0) revert BadMove();
+        ebool mine = _isOwner(m);
+        euint256 blank = FHE.asEuint256(0);
+        euint256[4] memory code;
+        for (uint256 i = 0; i < 4; ++i) {
+            code[i] = FHE.select(
+                mine, FHE.fromExternal(externalEuint256.wrap(m.handles[i + 1]), m.inputProof), blank
+            );
+        }
+        euint128 real = FHE.select(
+            mine, FHE.fromExternal(externalEuint128.wrap(m.handles[5]), m.inputProof), FHE.asEuint128(0)
+        );
+
+        uint64 chainId = _id64(m.target);
+        uint8 step = _step(m);
+        Chain storage c = _state.chains[chainId];
+        if (c.length == 0) revert UnknownChain();
+        if (step >= c.length || step % 2 != 1) revert WrongStep();
+        if (c.roomId == 0) revert BadMove();
+        RoomLib.submitCode(_state, chainId, step, m.player, code, real);
         emit PageSubmitted(chainId, step, m.player, m.kind);
     }
 

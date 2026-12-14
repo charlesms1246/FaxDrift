@@ -44,6 +44,7 @@ library PrintLib {
             Impl.makePubliclyDecryptable(handles[i]); // mixed types: the ACL entry is type agnostic
         }
         if (c.roomId == 0) PoolLib.unlink(st, chainId);
+        else if (st.rooms[c.roomId].lossy) _openCodes(st, chainId, c.length);
         emit IFaxDriftEvents.ChainPrinted(chainId);
     }
 
@@ -89,6 +90,16 @@ library PrintLib {
         }
     }
 
+    /// @dev Codes do not score, so they stay out of handlesOf and each is decrypted with its own proof.
+    function _openCodes(State storage st, uint64 chainId, uint256 length) private {
+        for (uint256 s = 1; s < length; s += 2) {
+            for (uint256 i = 0; i < 4; ++i) {
+                bytes32 handle = st.codes[chainId][s][i];
+                if (handle != 0) Impl.makePubliclyDecryptable(handle);
+            }
+        }
+    }
+
     function printable(State storage st, uint64 chainId) public view returns (bool) {
         Chain storage c = st.chains[chainId];
         if (c.length == 0 || c.printed) return false;
@@ -120,7 +131,7 @@ library PrintLib {
                     l.reader[s][i + 1] = sides[i].reader;
                 }
             } else if (p.author != address(0)) {
-                _push(l, p.a);
+                if (p.a != 0) _push(l, p.a); // a lossy drawing has no key
                 // a card nobody read stays secret, which also keeps the request within the KMS size limit
                 if (s + 1 < length && st.pages[chainId][s + 1].author != address(0)) {
                     l.card[s] = _push(l, p.b);

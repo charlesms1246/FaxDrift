@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.27;
 
-import {FHE, euint8, euint64, euint128} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, euint8, euint64, euint128, euint256} from "@fhevm/solidity/lib/FHE.sol";
 import {CardLib} from "./CardLib.sol";
 import "../FaxDriftTypes.sol";
 
@@ -17,8 +17,15 @@ library RoomLib {
         external
         returns (uint64 roomId)
     {
-        (uint8 seats, uint32 drawSecs, uint32 readSecs, bytes32 dictHash, address inviteKey, bool botsAllowed) =
-            abi.decode(data, (uint8, uint32, uint32, bytes32, address, bool));
+        (
+            uint8 seats,
+            uint32 drawSecs,
+            uint32 readSecs,
+            bytes32 dictHash,
+            address inviteKey,
+            bool botsAllowed,
+            bool lossy
+        ) = abi.decode(data, (uint8, uint32, uint32, bytes32, address, bool, bool));
         if (seats < 4 || seats > 12 || drawSecs < 30 || drawSecs > 1 days || readSecs < 20 || readSecs > 1 days) {
             revert IFaxDriftErrors.BadParams();
         }
@@ -42,6 +49,7 @@ library RoomLib {
         r.chains = chains;
         r.dictHash = dictHash;
         r.inviteKey = inviteKey;
+        r.lossy = lossy;
         for (uint64 i = 0; i < chains; ++i) {
             Chain storage c = st.chains[firstChain + i];
             c.roomId = roomId;
@@ -132,7 +140,6 @@ library RoomLib {
         _count(r, st.chains[chainId].roomId);
     }
 
-    /// @dev The last drawing of an even-sized room has no reader, so no card is built for it.
     function submitDrawing(
         State storage st,
         uint64 chainId,
@@ -143,21 +150,56 @@ library RoomLib {
         bytes32 sealedHash
     ) external {
         (Room storage r, uint256 c) = _turn(st, chainId, step, player);
+        if (r.lossy) revert IFaxDriftErrors.BadMove();
         Page storage p = st.pages[chainId][step];
         p.author = player;
         p.sealedHash = sealedHash;
         p.a = euint128.unwrap(key);
         FHE.allowThis(key);
         FHE.allow(key, player);
-        if (step + 1 < r.steps) {
-            address reader = st.seats[st.chains[chainId].roomId][_seat(r, c, step + 1)];
-            euint128 card = p.c == 0 ? CardLib.randomCard() : CardLib.card(euint8.wrap(p.c), realWords);
-            p.b = euint128.unwrap(card);
-            FHE.allowThis(card);
-            FHE.allow(card, reader);
-            FHE.allow(key, reader);
+        address reader = _dealCard(st, r, c, chainId, step, realWords);
+        if (reader != address(0)) FHE.allow(key, reader);
+        _count(r, st.chains[chainId].roomId);
+    }
+
+    /// @dev A lossy drawing: the code itself is the ciphertext, readable by the same two seats as a key would be.
+    function submitCode(
+        State storage st,
+        uint64 chainId,
+        uint8 step,
+        address player,
+        euint256[4] calldata code,
+        euint128 realWords
+    ) external {
+        (Room storage r, uint256 c) = _turn(st, chainId, step, player);
+        if (!r.lossy) revert IFaxDriftErrors.BadMove();
+        st.pages[chainId][step].author = player;
+        address reader = _dealCard(st, r, c, chainId, step, realWords);
+        for (uint256 i = 0; i < 4; ++i) {
+            st.codes[chainId][step][i] = euint256.unwrap(code[i]);
+            FHE.allowThis(code[i]);
+            FHE.allow(code[i], player);
+            if (reader != address(0)) FHE.allow(code[i], reader);
         }
         _count(r, st.chains[chainId].roomId);
+    }
+
+    /// @dev The last drawing of an even-sized room has no reader, so no card is built for it.
+    function _dealCard(
+        State storage st,
+        Room storage r,
+        uint256 c,
+        uint64 chainId,
+        uint256 step,
+        euint128 realWords
+    ) private returns (address reader) {
+        if (step + 1 >= r.steps) return address(0);
+        Page storage p = st.pages[chainId][step];
+        reader = st.seats[st.chains[chainId].roomId][_seat(r, c, step + 1)];
+        euint128 card = p.c == 0 ? CardLib.randomCard() : CardLib.card(euint8.wrap(p.c), realWords);
+        p.b = euint128.unwrap(card);
+        FHE.allowThis(card);
+        FHE.allow(card, reader);
     }
 
     function advance(State storage st, uint64 roomId) external {
