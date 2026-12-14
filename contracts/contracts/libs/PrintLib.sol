@@ -141,7 +141,7 @@ library PrintLib {
         if (c.length == 0 || c.printed) return false;
         if (c.roomId != 0) {
             Room storage r = st.rooms[c.roomId];
-            return r.round == r.seats;
+            return r.round == c.length;
         }
         // a daily chain stays secret until its day is over, then prints however far it got
         if (c.openDay != 0) return block.timestamp / 1 days > c.openDay;

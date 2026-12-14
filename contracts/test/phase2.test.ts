@@ -2,7 +2,7 @@ import { FhevmType } from "@fhevm/hardhat-plugin";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
-import { Kind, Player, World, playRoom, record, roomData, secretData, slotsOf, stats, warp } from "./helpers";
+import { Kind, Player, World, playRoom, realFor, record, roomData, secretData, slotsOf, stats, unpackWords, warp } from "./helpers";
 
 const STAKE = 1_000n;
 
@@ -60,7 +60,7 @@ describe("paid rooms", () => {
     const session = host.key.connect(ethers.provider);
     await (await w.owner.sendTransaction({ to: session.address, value: ethers.parseEther("1") })).wait();
     await expect(w.game.connect(session).payRoom(roomId)).to.be.revertedWithCustomError(w.game, "NotHost");
-    expect((await w.batch([await w.move(host, 7, roomId)]))[0].error).to.eq("BadKind");
+    expect((await w.batch([await w.move(host, 99, roomId)]))[0].error).to.eq("BadKind");
 
     await (await w.token.mint(host.address, 40)).wait();
     await expect(w.game.connect(host.wallet).payRoom(roomId)).to.be.reverted; // not yet an operator
@@ -310,4 +310,71 @@ describe("staked rooms", () => {
     }
     expect(await funds()).to.deep.eq(before);
   });
+});
+
+describe("team relay", () => {
+  it("only allows team sizes that end both chains on a reading", async () => {
+    const w = await World.create(1);
+    for (const seats of [5, 6, 10]) {
+      const move = await w.move(w.players[0]!, Kind.CreateTeamRoom, 0, 0, { data: roomData({ seats }) });
+      expect((await w.batch([move]))[0].error).to.eq("BadParams");
+    }
+  });
+
+  for (const seats of [4, 12]) {
+    it(`plays ${seats} seats: one secret prompt, two relays, team scores`, async () => {
+      const w = await World.create(seats);
+      await w.ok([await w.move(w.players[0]!, Kind.CreateTeamRoom, 0, 0, { data: roomData({ seats }) })]);
+      const roomId: bigint = await w.game.roomCount();
+      for (const p of w.players) await w.ok([await w.move(p, Kind.JoinRoom, roomId, 0, { data: secretData() })], "team join");
+      const chains: bigint[] = [...(await w.game.chainsOf(roomId))];
+      expect(chains).to.have.length(2);
+      const [teams, steps] = await w.game.roomShape(roomId);
+      expect([teams, Number(steps)]).to.deep.eq([true, seats / 2 + 1]);
+      const member = (team: number, step: number) => w.players[2 * (step - 1) + team]!;
+
+      const prompts = [await w.game.page(chains[0]!, 0), await w.game.page(chains[1]!, 0)];
+      expect(prompts[0]!.words).to.eq(prompts[1]!.words);
+      expect(prompts[0]!.author).to.eq(w.address);
+      const secret = unpackWords(await w.peek(FhevmType.euint64, prompts[0]!.words));
+      expect(secret).to.deep.eq(slotsOf(await w.peek(FhevmType.euint128, prompts[0]!.card)).slice(0, 3));
+      // only the two first drawers hold the words; nobody holds the card
+      for (const [i, p] of w.players.entries()) {
+        expect(await w.canRead(prompts[0]!.words, p, FhevmType.euint64)).to.eq(i < 2);
+        expect(await w.canRead(prompts[0]!.card, p)).to.eq(false);
+      }
+      const early = await w.words(w.players[2]!, chains[0]!, 2, [1]);
+      expect((await w.batch([early]))[0].error).to.eq("WrongStep");
+
+      for (let step = 1; step < seats / 2 + 1; step++) {
+        for (const team of [0, 1]) {
+          const chainId = chains[team]!;
+          const p = member(team, step);
+          const other = member(1 - team, step);
+          if (other !== p) {
+            const stolen = await w.words(other, chainId, step, [1]);
+            expect((await w.batch([stolen]))[0].ok).to.eq(false);
+          }
+          if (step % 2 === 1) {
+            const got = unpackWords(await w.decrypt(FhevmType.euint64, (await w.game.page(chainId, step - 1)).words, p));
+            await w.ok([await w.drawing(p, chainId, step, 5n, await realFor(w, chainId, step, p, got))], "team drawing");
+          } else {
+            const card = slotsOf(await w.decrypt(FhevmType.euint128, (await w.game.page(chainId, step - 1)).card, p));
+            // team 0 finds the prompt words that survived, team 1 passes
+            const picks = team === 0 ? [...new Set(card.filter((id) => secret.includes(id)))].slice(0, 3) : [];
+            await w.ok([await w.words(p, chainId, step, picks)], "team words");
+          }
+        }
+      }
+      expect((await w.game.chain(chains[0]!)).complete).to.eq(true);
+      await w.settle(chains);
+      const total = async (team: number) => {
+        let sum = 0n;
+        for (let s = team; s < seats; s += 2) sum += await w.game.roomRelay(roomId, w.players[s]!.address);
+        return sum;
+      };
+      expect(await total(0)).to.be.greaterThan(0n);
+      expect(await total(1)).to.eq(0n);
+    });
+  }
 });

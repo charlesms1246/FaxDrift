@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import type { ChainReveal } from "../../shared/src/score";
 import { deployFaxDrift } from "../scripts/lib";
 
-export const Kind = { CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6 };
+export const Kind = { CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6, CreateTeamRoom: 7 };
 const coder = ethers.AbiCoder.defaultAbiCoder();
 
 // the shared scorer is an ES module; load it natively rather than through the CommonJS test loader

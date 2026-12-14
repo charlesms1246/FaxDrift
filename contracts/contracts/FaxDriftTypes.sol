@@ -7,6 +7,7 @@ uint8 constant KIND_TAKE_TURN = 3;
 uint8 constant KIND_SKIP_TURN = 4;
 uint8 constant KIND_SUBMIT_WORDS = 5;
 uint8 constant KIND_SUBMIT_DRAWING = 6;
+uint8 constant KIND_CREATE_TEAM_ROOM = 7;
 
 /// @dev A drawing takes at most this many readers: the main one and two side readers.
 uint8 constant MAX_READERS = 3;
@@ -31,6 +32,9 @@ struct Room {
     bool staked; // seats are filled only through the staking contract
     uint64 fee; // fixed at creation for an over-quota room
     bytes32 paid; // pending ebool payment result
+    bool teams; // two teams, two chains, one contract-drawn prompt
+    uint8 steps; // pages per chain, also the number of rounds
+    uint8 chains;
 }
 
 /// @dev Extra rules of a pool; all zero for a plain one.

@@ -176,7 +176,9 @@ contract FaxDrift is
         if (kind == KIND_SUBMIT_DRAWING) return _submitDrawing(m);
         if (m.handles.length != 0 || m.sealedDrawing.length != 0) revert BadMove();
         if (kind == KIND_CREATE_ROOM) {
-            RoomLib.create(_state, m.player, m.data, _feeFor(m.player), false);
+            RoomLib.create(_state, m.player, m.data, _feeFor(m.player), false, false);
+        } else if (kind == KIND_CREATE_TEAM_ROOM) {
+            RoomLib.create(_state, m.player, m.data, _feeFor(m.player), false, true);
         } else if (kind == KIND_JOIN_ROOM) {
             bytes32 secret = abi.decode(m.data, (bytes32));
             RoomLib.join(_state, _id64(m.target), m.player, secret, isBot[m.player], false);
@@ -247,7 +249,7 @@ contract FaxDrift is
 
     function createStakedRoom(address host, bytes calldata data) external returns (uint256) {
         if (msg.sender != stakedRooms) revert StakedRoom();
-        return RoomLib.create(_state, host, data, _feeFor(host), true);
+        return RoomLib.create(_state, host, data, _feeFor(host), true, false);
     }
 
     function seatStaked(uint256 roomId, address player, bytes32 secret) external {
@@ -276,6 +278,12 @@ contract FaxDrift is
     function roomStatus(uint256 roomId) external view returns (bool active, bool staked, uint64 fee, bytes32 paid) {
         Room storage r = _state.rooms[_id64(roomId)];
         return (r.active, r.staked, r.fee, r.paid);
+    }
+
+    /// @notice A room is finished when its round reaches `steps`.
+    function roomShape(uint256 roomId) external view returns (bool teams, uint8 steps) {
+        Room storage r = _state.rooms[_id64(roomId)];
+        return (r.teams, r.steps);
     }
 
     function poolMode(uint256 poolId) external view returns (PoolMode memory) {
@@ -319,10 +327,10 @@ contract FaxDrift is
         return _state.seats[_id64(roomId)];
     }
 
-    /// @notice Index c is the chain whose prompt belongs to seat c.
+    /// @notice Classic room: index c is the chain seat c opens. Team room: index t is team t's chain.
     function chainsOf(uint256 roomId) external view returns (uint256[] memory ids) {
         Room storage r = _state.rooms[_id64(roomId)];
-        ids = new uint256[](r.seats);
+        ids = new uint256[](r.chains);
         for (uint256 i = 0; i < ids.length; ++i) {
             ids[i] = r.firstChain + i;
         }
@@ -344,7 +352,7 @@ contract FaxDrift is
             Room storage r = _state.rooms[c.roomId];
             // in a room every chain moves with the round
             v.nextStep = r.round;
-            v.complete = r.round == r.seats;
+            v.complete = r.round == c.length;
             v.dictHash = r.dictHash;
         } else if (c.length != 0) {
             v.nextStep = c.nextStep;
