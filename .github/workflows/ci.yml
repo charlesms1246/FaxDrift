@@ -18,3 +18,15 @@ jobs:
           node-version: 22
       - run: cd shared && pnpm install --frozen-lockfile
       - run: cd ${{ matrix.dir }} && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd shared && pnpm install --frozen-lockfile
+      - run: cd web && npm ci && npx tsc --noEmit -p . && npm test && npm run build
