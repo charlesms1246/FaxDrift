@@ -17,6 +17,7 @@ import { Relayer } from "./relayer.ts";
 import { Indexer, Stats } from "./stats.ts";
 import { BlobStore, Reports } from "./store.ts";
 import { Votes } from "./votes.ts";
+import { openRouterGuesser } from "./vision.ts";
 import { PromptSeeder, PromptVotes } from "./prompts.ts";
 
 const DAILY_POOL = 1n;
@@ -109,7 +110,12 @@ if (botKeys.length) {
   });
   // However many rooms strangers open, bots stop spending after this many moves a day.
   const botMoves = new DailyCap(Number(env("BOT_DAILY_MOVES", "300")));
+  // Optional: bots read drawings with a hosted model. The free tier is small, so calls are capped.
+  const modelKey = process.env.OPENROUTER_API_KEY;
+  const modelCalls = new DailyCap(Number(env("MODEL_DAILY_CALLS", "200")));
+  const ask = modelKey ? openRouterGuesser(modelKey, env("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free")) : undefined;
   const runner = new BotRunner({
+    guess: ask && (async (strokes, card) => (modelCalls.take("model") ? ask(strokes, card) : [])),
     game, bots, contract, chainId,
     relayer: account.address,
     submit: async (move) => {

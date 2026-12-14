@@ -2,14 +2,19 @@
  * Rule-based bots. A bot is an ordinary player: it signs moves with its own key and they travel
  * through the relayer like anyone else's. It can only read what the contract allows its seat to read.
  */
-import { keccak256, type Hex, type LocalAccount, zeroAddress } from "viem";
+import { hexToBytes, keccak256, type Hex, type LocalAccount, zeroAddress } from "viem";
 import { buildReal, eip712Domain, MoveKind, moveMessage, moveTypes, packWords, unpackCard, unpackWords, type Move } from "../../shared/src/codec.ts";
-import { encodeStrokes, type Stroke } from "../../shared/src/strokes.ts";
-import { seal } from "../../shared/src/seal.ts";
+import { decodeStrokes, encodeStrokes, type Stroke } from "../../shared/src/strokes.ts";
+import { open, seal } from "../../shared/src/seal.ts";
+import { buildDictionary, type Dictionary } from "../../shared/src/dictionary.ts";
+import type { Guesser } from "./vision.ts";
 import type { GameReader } from "./chain.ts";
 import type { Fhe } from "./fhe.ts";
 
 const ZERO = `0x${"00".repeat(32)}`;
+
+let built: Dictionary | undefined;
+const dictionary = () => (built ??= buildDictionary());
 
 export interface Bot { account: LocalAccount; fhe: Fhe }
 
@@ -23,6 +28,8 @@ export interface BotDeps {
   /** Stores sealed bytes so bots and players can fetch them by hash. */
   drawing(sealedHash: Hex): Promise<Hex | null>;
   doodle(word: number): Stroke[];
+  /** A vision model that reads drawings; without it, or if it fails, bots guess at random. */
+  guess?: Guesser;
   /** How long a public room waits for humans before a bot takes a free seat. */
   joinAfterMs?: number;
   /**
@@ -202,10 +209,27 @@ export class BotRunner {
       // Fetch the drawing as a player would, and refuse bytes that do not match the chain.
       const sealed = await this.deps.drawing(prev.sealedHash);
       if (sealed && keccak256(sealed) !== prev.sealedHash) throw new Error("drawing does not match its hash");
-      words = pick(unpackCard(card!), 1 + Math.floor(Math.random() * 3));
+      const ids = unpackCard(card!);
+      words = sealed ? await this.look(bot, chainId, prev.key, sealed, ids) : [];
+      if (!words.length) words = pick(ids, 1 + Math.floor(Math.random() * 3));
     }
     const input = await bot.fhe.encrypt([owner, { type: "euint64", value: packWords(words) }], relayer);
     return this.send(bot, MoveKind.SubmitWords, chainId, step, input);
+  }
+
+  private async look(bot: Bot, chainId: bigint, keyHandle: Hex, sealed: Hex, ids: number[]): Promise<number[]> {
+    if (!this.deps.guess) return [];
+    try {
+      const { words, hash } = dictionary();
+      // Custom room dictionaries are not stored here, so their ids have no words to offer a model.
+      if ((await this.deps.game.chain(chainId)).dictHash !== hash) return [];
+      const [key] = await bot.fhe.decrypt([keyHandle]);
+      const strokes = decodeStrokes(await open(key!, hexToBytes(sealed)));
+      return (await this.deps.guess(strokes, ids.map((id) => words[id]!))).map((i) => ids[i]!);
+    } catch (e) {
+      console.error("bots: model guess failed:", (e as Error).message);
+      return [];
+    }
   }
 
   private async send(bot: Bot, kind: number, target: bigint, step: number, parts: Partial<Move>) {
