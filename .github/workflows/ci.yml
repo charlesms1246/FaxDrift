@@ -30,3 +30,23 @@ jobs:
           node-version: 22
       - run: cd shared && pnpm install --frozen-lockfile
       - run: cd web && npm ci && npx tsc --noEmit -p . && npm test && npm run build
+  contracts-and-end-to-end:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd shared && pnpm install --frozen-lockfile
+      - run: cd services && pnpm install --frozen-lockfile
+      - run: cd contracts && npm ci && npx tsc --noEmit -p . && npx hardhat test
+      - name: Play a full room against a local node
+        run: |
+          (cd contracts && npx hardhat node > node.log 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null -X POST http://127.0.0.1:8545 && break; sleep 1; done
+          (cd contracts && npx hardhat run scripts/deploy.ts --network localhost)
+          cd services
+          CONTRACT=$(node -p 'require("../contracts/deployments/localhost.json").address') RPC_URL=http://127.0.0.1:8545 timeout 900 node --experimental-strip-types scripts/e2e.ts
