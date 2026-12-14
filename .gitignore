@@ -14,3 +14,4 @@ data/
 *.md
 claude-docs/
 .DS_Store
+contracts/deployments/localhost.json
