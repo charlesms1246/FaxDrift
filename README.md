@@ -13,6 +13,7 @@ You start with a secret prompt, picked from a card of words. The next player dra
 - **Rooms** of 4 to 12 seats, and **team relay** rooms where two teams race the same hidden prompt.
 - **Free join:** a stack of live turns. Swipe to skip, tap to play.
 - **Daily Roll, Time Trial, Streak, Odd One Out** (up to 24 readers of one drawing), a weekly leaderboard, and staked rooms.
+- **Lossy Fax** (experimental rooms): the drawing is squeezed to 1,024 bits, sent as four FHE values, and rebuilt blurred for the next player.
 - **Community:** rooms that keep their history under a code, a voted prompt for the next day, awards, and private tips.
 - **Scoring:** *relay* (your words still hit the original prompt) and *rarity* (you picked a word the other readers of the same drawing did not).
 - **No gas, one signature.** You sign once to create a play-only session key. A relayer pays gas and can be revoked at any time.
@@ -40,6 +41,8 @@ You start with a secret prompt, picked from a card of words. The next player dra
 | Token balances and stakes | The owner | Wealth and wagers on display |
 
 Drawings are stored as AES-128-CTR sealed bytes in transaction calldata, with the key held on-chain as an encrypted value. A 512x512 image is too large to encrypt pixel by pixel.
+
+In a Lossy Fax room there are no sealed bytes: a small autoencoder running in the browser turns the drawing into a 1,024-bit code held as four `euint256` values. The model is trained with `services/ml/train.py`.
 
 Server-side secrecy does not work here because the operator would see every page. Commit-reveal does not work because it hides a page from the very player who has to see it.
 
@@ -104,7 +107,8 @@ From one 4-seat room on Sepolia (one scripted player, three bots):
 - The daily reward budget is first come, first served: many accounts can use up a day of it.
 - Only the drawer's card is enforced. A drawer can still draw something unrelated.
 - A voted community prompt is public, so it earns no relay points.
-- If the operator sets a model key, bots send the drawings they read, with the card words, to a hosted vision model before the roll prints. A free model provider may log them. This is a server-wide switch, not a choice per room, and it is off without a key.
+- A host can allow bots in their room to show drawings, with the card words, to a hosted vision model before the roll prints. A free model provider may log them. It is off unless the host ticks the box, never applies to free join, and needs the operator to set a model key.
+- A Lossy Fax drawing loses colour and fine detail, including handwriting.
 - The relayer limits how many moves it pays for; a busy day can exhaust its budget.
 - The free hosting quota is per account, so it can be farmed with new accounts.
 - Not audited.
@@ -143,4 +147,4 @@ To host the relayer, see `services/deploy`. Keys are read from environment varia
 
 ## Credits
 
-Bot drawings come from the [Quick, Draw! dataset](https://github.com/googlecreativelab/quickdraw-dataset) by Google, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to the game's stroke format.
+Bot drawings, and the training data of the Lossy Fax model, come from the [Quick, Draw! dataset](https://github.com/googlecreativelab/quickdraw-dataset) by Google, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to the game's stroke format.
