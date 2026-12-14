@@ -50,6 +50,8 @@ contract FaxDrift is
 
     State private _state;
     RewardConfig public reward;
+    uint64 public roomFee; // for rooms past the free daily quota, in token units; zero disables the quota
+    address public stakedRooms; // the only contract that may open and fill staked rooms
 
     mapping(address => mapping(address => uint64)) public delegationExpiry; // zero if none or revoked
     mapping(address => mapping(address => bool)) public sessionRevoked;
@@ -73,7 +75,26 @@ contract FaxDrift is
     }
 
     function createPool(uint8 length, bytes32 dictHash) external onlyOwner returns (uint32) {
-        return PoolLib.createPool(_state, length, dictHash);
+        return PoolLib.createPool(_state, length, dictHash, PoolMode(0, false));
+    }
+
+    function createModePool(uint8 length, bytes32 dictHash, uint8 turnsPerDay, bool daily)
+        external
+        onlyOwner
+        returns (uint32)
+    {
+        return PoolLib.createPool(_state, length, dictHash, PoolMode(turnsPerDay, daily));
+    }
+
+    function setRoomFee(uint64 fee) external onlyOwner {
+        if (fee != 0 && reward.token == address(0)) revert FeesDisabled();
+        roomFee = fee;
+    }
+
+    /// @notice Set once: a replaceable staking contract could seat players who never paid.
+    function setStakedRooms(address staking) external onlyOwner {
+        if (stakedRooms != address(0)) revert AlreadySet();
+        stakedRooms = staking;
     }
 
     function setReward(uint64 ratePerPoint, uint64 capPerCall) external onlyOwner {
@@ -155,10 +176,10 @@ contract FaxDrift is
         if (kind == KIND_SUBMIT_DRAWING) return _submitDrawing(m);
         if (m.handles.length != 0 || m.sealedDrawing.length != 0) revert BadMove();
         if (kind == KIND_CREATE_ROOM) {
-            RoomLib.create(_state, m.player, m.data);
+            RoomLib.create(_state, m.player, m.data, _feeFor(m.player), false);
         } else if (kind == KIND_JOIN_ROOM) {
             bytes32 secret = abi.decode(m.data, (bytes32));
-            RoomLib.join(_state, _id64(m.target), m.player, secret, isBot[m.player]);
+            RoomLib.join(_state, _id64(m.target), m.player, secret, isBot[m.player], false);
         } else if (kind == KIND_TAKE_TURN) {
             if (m.target >= _state.poolCount) revert UnknownPool();
             PoolLib.takeTurn(_state, uint32(m.target), m.player);
@@ -187,7 +208,88 @@ contract FaxDrift is
         PrintLib.finalize(_state, reward, chainIds, cleartexts, proofs);
     }
 
+    // ---------------------------------------------------------------- paid and staked rooms
+
+    /**
+     * @notice The host's own wallet pays for an over-quota room, after making this contract a token
+     *         operator. Not a move: session keys can never spend.
+     */
+    function payRoom(uint256 roomId) external nonReentrant {
+        Room storage r = _state.rooms[_id64(roomId)];
+        if (msg.sender != r.creator) revert NotHost();
+        if (r.active) revert AlreadySet();
+        if (r.paid != 0) revert PaymentPending();
+        address token = reward.token;
+        euint64 fee = FHE.asEuint64(r.fee);
+        FHE.allowTransient(fee, token);
+        euint64 moved = IERC7984(token).confidentialTransferFrom(msg.sender, address(this), fee);
+        ebool paid = FHE.eq(moved, r.fee);
+        FHE.allowThis(paid);
+        FHE.makePubliclyDecryptable(paid);
+        r.paid = ebool.unwrap(paid);
+        emit PaymentRequested(roomId, r.paid);
+    }
+
+    /// @notice Anyone may deliver the public decryption. A payment that moved nothing can be retried.
+    function activateRoom(uint256 roomId, bytes calldata cleartext, bytes calldata proof) external nonReentrant {
+        Room storage r = _state.rooms[_id64(roomId)];
+        bytes32[] memory handles = new bytes32[](1);
+        handles[0] = r.paid;
+        if (handles[0] == 0) revert NoPayment();
+        if (cleartext.length != 32) revert BadCleartexts();
+        FHE.checkSignatures(handles, cleartext, proof);
+        delete r.paid;
+        if (abi.decode(cleartext, (bool))) {
+            r.active = true;
+            emit RoomActivated(roomId);
+        }
+    }
+
+    function createStakedRoom(address host, bytes calldata data) external returns (uint256) {
+        if (msg.sender != stakedRooms) revert StakedRoom();
+        return RoomLib.create(_state, host, data, _feeFor(host), true);
+    }
+
+    function seatStaked(uint256 roomId, address player, bytes32 secret) external {
+        if (msg.sender != stakedRooms) revert StakedRoom();
+        RoomLib.join(_state, _id64(roomId), player, secret, isBot[player], true);
+    }
+
+    /**
+     * @notice Sends a reward that could not be paid when its chain settled. A short treasury moves
+     *         nothing without saying so, so a stranger must not be able to trigger this and wipe the debt.
+     */
+    function claimReward(address player) external nonReentrant {
+        if (msg.sender != player && msg.sender != owner()) revert NotPlayer();
+        uint256 amount = _state.rewardOwed[player];
+        if (amount == 0 || amount > type(uint64).max) revert NothingOwed();
+        _state.rewardOwed[player] = 0;
+        address token = reward.token;
+        euint64 value = FHE.asEuint64(uint64(amount));
+        FHE.allowTransient(value, token);
+        IERC7984(token).confidentialTransfer(player, value);
+        emit RewardSent(player, uint64(amount));
+    }
+
     // ---------------------------------------------------------------- views
+
+    function roomStatus(uint256 roomId) external view returns (bool active, bool staked, uint64 fee, bytes32 paid) {
+        Room storage r = _state.rooms[_id64(roomId)];
+        return (r.active, r.staked, r.fee, r.paid);
+    }
+
+    function poolMode(uint256 poolId) external view returns (PoolMode memory) {
+        if (poolId >= _state.poolCount) revert UnknownPool();
+        return _state.poolMode[uint32(poolId)];
+    }
+
+    function roomRelay(uint256 roomId, address player) external view returns (uint256) {
+        return _state.roomRelay[_id64(roomId)][player];
+    }
+
+    function rewardOwed(address player) external view returns (uint256) {
+        return _state.rewardOwed[player];
+    }
 
     function handlesOf(uint256 chainId) external view returns (bytes32[] memory) {
         return PrintLib.handlesOf(_state, _id64(chainId));
@@ -325,6 +427,11 @@ contract FaxDrift is
             )
         );
         _requireSigner(m.sessionKey, digest, m.sig);
+    }
+
+    /// @dev Bot-hosted rooms do not count against any quota.
+    function _feeFor(address host) private view returns (uint64) {
+        return isBot[host] ? 0 : roomFee;
     }
 
     function _requireSigner(address signer, bytes32 digest, bytes calldata sig) private pure {

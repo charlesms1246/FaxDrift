@@ -10,11 +10,15 @@ library PoolLib {
     uint256 private constant MAX_SCAN = 32;
     uint40 private constant HOLD_SECS = 10 minutes;
 
-    function createPool(State storage st, uint8 length, bytes32 dictHash) external returns (uint32 poolId) {
+    function createPool(State storage st, uint8 length, bytes32 dictHash, PoolMode calldata mode)
+        external
+        returns (uint32 poolId)
+    {
         if (length < 3 || length > 9 || length % 2 == 0) revert IFaxDriftErrors.BadParams();
         poolId = st.poolCount++;
         st.pools[poolId].length = length;
         st.pools[poolId].dictHash = dictHash;
+        st.poolMode[poolId] = mode;
         emit IFaxDriftEvents.PoolCreated(poolId, length, dictHash);
     }
 
@@ -23,15 +27,25 @@ library PoolLib {
         if (pool.length == 0) revert IFaxDriftErrors.UnknownPool();
         if (st.playerHold[player].expiry >= block.timestamp) revert IFaxDriftErrors.HasHold();
 
+        PoolMode memory mode = st.poolMode[poolId];
+        uint256 today = block.timestamp / 1 days;
+        if (mode.turnsPerDay != 0 && ++st.turnsOnDay[poolId][player][today] > mode.turnsPerDay) {
+            revert IFaxDriftErrors.TurnLimit();
+        }
+
         uint64 chainId = pool.head;
         uint8 step;
         bool found;
         for (uint256 n = 0; n < MAX_SCAN && chainId != 0; ++n) {
-            if (!st.touched[chainId][player]) {
+            uint64 next = st.chains[chainId].next;
+            if (mode.daily && st.chains[chainId].openDay != today) {
+                // yesterday's chains are closed; dropping them keeps the scan on today's
+                unlink(st, chainId);
+            } else if (!st.touched[chainId][player]) {
                 (found, step) = _openStep(st, chainId);
                 if (found) break;
             }
-            chainId = st.chains[chainId].next;
+            chainId = next;
         }
         if (!found) {
             chainId = _newChain(st, pool, poolId);
@@ -95,9 +109,10 @@ library PoolLib {
     }
 
     /// @dev Removes a printed chain from its pool's open list.
-    function unlink(State storage st, uint64 chainId) external {
+    function unlink(State storage st, uint64 chainId) public {
         Chain storage c = st.chains[chainId];
         Pool storage pool = st.pools[c.poolId];
+        if (c.prev == 0 && pool.head != chainId) return; // already dropped
         if (c.prev == 0) pool.head = c.next;
         else st.chains[c.prev].next = c.next;
         if (c.next == 0) pool.tail = c.prev;
@@ -111,6 +126,7 @@ library PoolLib {
         Chain storage c = st.chains[chainId];
         c.poolId = poolId;
         c.length = pool.length;
+        if (st.poolMode[poolId].daily) c.openDay = uint32(block.timestamp / 1 days);
         c.prev = pool.tail;
         if (pool.tail == 0) pool.head = chainId;
         else st.chains[pool.tail].next = chainId;
@@ -171,6 +187,7 @@ library PoolLib {
     function _submittable(State storage st, uint64 chainId) private view returns (Chain storage c) {
         c = st.chains[chainId];
         if (c.printed) revert IFaxDriftErrors.Printed();
+        if (c.openDay != 0 && c.openDay != block.timestamp / 1 days) revert IFaxDriftErrors.DayOver();
     }
 
     function _handOff(State storage st, uint64 chainId, uint8 step, address player) private {

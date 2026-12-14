@@ -1,63 +1,9 @@
 import { FhevmType } from "@fhevm/hardhat-plugin";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
-import { Kind, Player, World, now, revokeTypes, roomData, secretData, slotsOf, stats, unpackWords, warp } from "./helpers";
+import { Kind, Player, World, now, openRoom, playRoom, realFor, revokeTypes, roomData, secretData, slotsOf, stats, unpackWords, warp } from "./helpers";
 
 const { euint8, euint64, euint128 } = FhevmType;
-
-/** The drawer's client: decrypt the mask and place three ids at its slots. */
-async function realFor(w: World, chainId: bigint, step: number, drawer: Player, ids: number[]) {
-  const page = await w.game.page(chainId, step);
-  if (page.slotMask === ethers.ZeroHash) return 0n;
-  const mask = Number(await w.decrypt(euint8, page.slotMask, drawer));
-  const slots = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => (mask >> i) & 1);
-  expect(slots).to.have.length(3);
-  return slots.reduce((v, slot, i) => v | (BigInt(ids[i] ?? 100 + i) << BigInt(12 * slot)), 0n);
-}
-
-async function openRoom(w: World, seats: number) {
-  await w.ok([await w.move(w.players[0]!, Kind.CreateRoom, 0, 0, { data: roomData({ seats }) })], "createRoom");
-  const roomId: bigint = await w.game.roomCount();
-  for (const p of w.players.slice(0, seats)) {
-    await w.ok([await w.move(p, Kind.JoinRoom, roomId, 0, { data: secretData() })], "joinRoom");
-  }
-  const chains: bigint[] = [...(await w.game.chainsOf(roomId))];
-  return { roomId, chains };
-}
-
-/** Plays every round; each reader picks words off the card, the first one always a prompt word if present. */
-async function playRoom(w: World, chains: bigint[]) {
-  const seats = chains.length;
-  const at = (c: number, s: number) => w.players[(c + s) % seats]!;
-  const prompts: number[][] = [];
-  for (let step = 0; step < seats; step++) {
-    const moves = [];
-    for (let c = 0; c < seats; c++) {
-      const chainId = chains[c]!;
-      const p = at(c, step);
-      if (step === 0) {
-        const card = slotsOf(await w.decrypt(euint128, (await w.game.page(chainId, 0)).card, p));
-        prompts[c] = card.slice(0, 3);
-        moves.push(await w.words(p, chainId, 0, prompts[c]!));
-      } else if (step % 2 === 1) {
-        const got = unpackWords(await w.decrypt(euint64, (await w.game.page(chainId, step - 1)).words, p));
-        moves.push(await w.drawing(p, chainId, step, BigInt(1000 + c), await realFor(w, chainId, step, p, got)));
-      } else {
-        const card = slotsOf(await w.decrypt(euint128, (await w.game.page(chainId, step - 1)).card, p));
-        const hit = card.filter((id) => prompts[c]!.includes(id));
-        moves.push(await w.words(p, chainId, step, [...new Set([...hit, ...card])].slice(0, 3)));
-      }
-    }
-    const kind = step % 2 === 1 ? "drawing" : "words";
-    if (step < 2) {
-      // one at a time, to measure a single move of each kind
-      for (const m of moves) await w.ok([m], `room ${kind} (single move)`);
-    } else {
-      // drawings are the heavy move: three of them fit under the per-transaction gas cap
-      for (let i = 0; i < moves.length; i += 3) await w.ok(moves.slice(i, i + 3), `room ${kind} batch of 3`);
-    }
-  }
-}
 
 describe("FaxDrift", () => {
   after(() => {

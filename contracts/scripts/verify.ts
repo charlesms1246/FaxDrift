@@ -4,7 +4,7 @@ import { network, run } from "hardhat";
 
 async function main() {
   const file = join(__dirname, "../deployments", `${network.name}.json`);
-  const { address, libraries, constructorArgs } = JSON.parse(readFileSync(file, "utf8"));
+  const { address, libraries, constructorArgs, stakedRooms } = JSON.parse(readFileSync(file, "utf8"));
   for (const [name, lib] of Object.entries(libraries)) {
     await run("verify:verify", { address: lib, contract: `contracts/libs/${name}.sol:${name}` });
   }
@@ -14,6 +14,7 @@ async function main() {
     constructorArguments: constructorArgs,
     libraries: { RoomLib, PoolLib, PrintLib },
   });
+  await run("verify:verify", { address: stakedRooms, constructorArguments: [address, constructorArgs[0]] });
 }
 
 main().catch((error) => {

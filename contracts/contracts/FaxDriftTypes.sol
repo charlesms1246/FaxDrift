@@ -11,6 +11,8 @@ uint8 constant KIND_SUBMIT_DRAWING = 6;
 /// @dev A drawing takes at most this many readers: the main one and two side readers.
 uint8 constant MAX_READERS = 3;
 uint256 constant PRINT_GRACE = 10 minutes;
+/// @dev Hosted rooms a creator may open per UTC day before a room has to be paid for.
+uint256 constant FREE_ROOMS_PER_DAY = 5;
 
 struct Room {
     address creator;
@@ -25,6 +27,16 @@ struct Room {
     uint64 firstChain;
     bytes32 dictHash;
     bytes32 inviteHash;
+    bool active; // false until an over-quota room is paid for
+    bool staked; // seats are filled only through the staking contract
+    uint64 fee; // fixed at creation for an over-quota room
+    bytes32 paid; // pending ebool payment result
+}
+
+/// @dev Extra rules of a pool; all zero for a plain one.
+struct PoolMode {
+    uint8 turnsPerDay; // zero is unlimited
+    bool daily; // chains close with their UTC day and print after it
 }
 
 struct Pool {
@@ -45,6 +57,7 @@ struct Chain {
     uint40 completedAt;
     uint64 prev;
     uint64 next;
+    uint32 openDay; // daily pools only: the UTC day the chain was dealt
 }
 
 /// @dev words page: a = words. prompt page: b = prompt card. drawing page: a = AES key, b = card, c = slot mask.
@@ -122,6 +135,11 @@ struct State {
     mapping(uint64 => mapping(address => bool)) touched;
     mapping(address => uint256) score;
     mapping(address => uint256) rarityScore;
+    mapping(address => mapping(uint256 => uint256)) roomsOnDay;
+    mapping(uint32 => PoolMode) poolMode;
+    mapping(uint32 => mapping(address => mapping(uint256 => uint256))) turnsOnDay;
+    mapping(uint64 => mapping(address => uint256)) roomRelay;
+    mapping(address => uint256) rewardOwed;
 }
 
 struct RewardConfig {
@@ -150,6 +168,10 @@ interface IFaxDriftEvents {
     event ChainScored(uint256 indexed chainId);
     event Points(uint256 indexed chainId, address indexed player, uint32 relay, uint32 rarity);
     event RewardSent(address indexed player, uint64 requested);
+    event RewardOwed(address indexed player, uint64 amount);
+    event RoomPending(uint256 indexed roomId, uint64 fee);
+    event PaymentRequested(uint256 indexed roomId, bytes32 paid);
+    event RoomActivated(uint256 indexed roomId);
 }
 
 interface IFaxDriftErrors {
@@ -180,4 +202,15 @@ interface IFaxDriftErrors {
     error NotPrinted();
     error BadCleartexts();
     error TooMany();
+    error RoomInactive();
+    error StakedRoom();
+    error NotHost();
+    error PaymentPending();
+    error NoPayment();
+    error FeesDisabled();
+    error DayOver();
+    error TurnLimit();
+    error NothingOwed();
+    error NotPlayer();
+    error AlreadySet();
 }

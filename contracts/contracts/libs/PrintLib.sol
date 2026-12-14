@@ -83,6 +83,7 @@ library PrintLib {
                 address player = t.player[j];
                 st.score[player] += t.relay[j];
                 st.rarityScore[player] += t.rarity[j];
+                if (c.roomId != 0) st.roomRelay[c.roomId][player] += t.relay[j];
                 emit IFaxDriftEvents.Points(chainId, player, uint32(t.relay[j]), uint32(t.rarity[j]));
                 if (t.rarity[j] == 0) continue;
                 uint256 k;
@@ -95,16 +96,26 @@ library PrintLib {
             }
             emit IFaxDriftEvents.ChainScored(chainId);
         }
-        _pay(reward, payees, points, payeeCount);
+        _pay(st, reward, payees, points, payeeCount);
     }
 
-    /// @dev An unfunded treasury is skipped; a short one moves an encrypted zero inside the token.
-    function _pay(RewardConfig storage reward, address[] memory payees, uint256[] memory points, uint256 count)
-        private
-    {
+    /**
+     * @dev Settlement never depends on the token: whatever cannot be sent now is recorded as owed and
+     *      can be claimed later. A funded but short treasury moves an encrypted zero inside the token.
+     */
+    function _pay(
+        State storage st,
+        RewardConfig storage reward,
+        address[] memory payees,
+        uint256[] memory points,
+        uint256 count
+    ) private {
         address token = reward.token;
         if (count == 0 || token == address(0)) return;
-        if (!FHE.isInitialized(IERC7984(token).confidentialBalanceOf(address(this)))) return;
+        bool funded;
+        try IERC7984(token).confidentialBalanceOf(address(this)) returns (euint64 balance) {
+            funded = FHE.isInitialized(balance);
+        } catch {}
         uint256 left = reward.capPerCall;
         uint256 rate = reward.ratePerPoint;
         for (uint256 i = 0; i < count && left != 0; ++i) {
@@ -112,10 +123,16 @@ library PrintLib {
             if (amount > left) amount = left;
             if (amount == 0) continue;
             left -= amount;
-            euint64 value = FHE.asEuint64(uint64(amount));
-            FHE.allowTransient(value, token);
-            IERC7984(token).confidentialTransfer(payees[i], value);
-            emit IFaxDriftEvents.RewardSent(payees[i], uint64(amount));
+            if (funded) {
+                euint64 value = FHE.asEuint64(uint64(amount));
+                FHE.allowTransient(value, token);
+                try IERC7984(token).confidentialTransfer(payees[i], value) {
+                    emit IFaxDriftEvents.RewardSent(payees[i], uint64(amount));
+                    continue;
+                } catch {}
+            }
+            st.rewardOwed[payees[i]] += amount;
+            emit IFaxDriftEvents.RewardOwed(payees[i], uint64(amount));
         }
     }
 
@@ -126,6 +143,8 @@ library PrintLib {
             Room storage r = st.rooms[c.roomId];
             return r.round == r.seats;
         }
+        // a daily chain stays secret until its day is over, then prints however far it got
+        if (c.openDay != 0) return block.timestamp / 1 days > c.openDay;
         if (c.completedAt == 0) return false;
         // readers of the last drawing: the main one plus side readers of the final page
         return 1 + st.sides[chainId][c.length - 1].length >= MAX_READERS

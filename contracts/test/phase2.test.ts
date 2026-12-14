@@ -1,0 +1,313 @@
+import { FhevmType } from "@fhevm/hardhat-plugin";
+import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
+import { expect } from "chai";
+import { ethers, fhevm } from "hardhat";
+import { Kind, Player, World, playRoom, record, roomData, secretData, slotsOf, stats, warp } from "./helpers";
+
+const STAKE = 1_000n;
+
+async function balance(w: World, address: string, signer: HardhatEthersSigner) {
+  const handle = await w.token.confidentialBalanceOf(address);
+  return handle === ethers.ZeroHash
+    ? 0n
+    : fhevm.userDecryptEuint(FhevmType.euint64 as any, handle, await w.token.getAddress(), signer);
+}
+
+async function proofOf(handle: string) {
+  const r = await fhevm.publicDecrypt([handle]);
+  return [r.abiEncodedClearValues, r.decryptionProof] as const;
+}
+
+/** Midnight UTC next, so a test never straddles a day by accident. */
+async function nextDay() {
+  const t = (await ethers.provider.getBlock("latest"))!.timestamp;
+  await warp(86400 - (t % 86400) + 5);
+}
+
+const day = () => 2n ** 47n;
+
+after(() => {
+  const money = [...stats].filter(([k]) => /^(payRoom|activateRoom|stake )/.test(k));
+  console.table(Object.fromEntries(money.map(([k, v]) => [k, { gas: Number(v.gas), HCU: v.hcu, depth: v.depth }])));
+});
+
+describe("paid rooms", () => {
+  let w: World;
+  let host: Player;
+  const create = async (p = host) => {
+    await w.ok([await w.move(p, Kind.CreateRoom, 0, 0, { data: roomData() })]);
+    return (await w.game.roomCount()) as bigint;
+  };
+  const join = async (p: Player, roomId: bigint) =>
+    (await w.batch([await w.move(p, Kind.JoinRoom, roomId, 0, { data: secretData() })]))[0].error;
+
+  before(async () => {
+    w = await World.create(3);
+    host = w.players[0]!;
+    await (await w.game.setRoomFee(100)).wait();
+    await nextDay();
+  });
+
+  it("opens five rooms a day for free, then holds them until the host pays", async () => {
+    for (let i = 0; i < 5; i++) expect((await w.game.roomStatus(await create())).active).to.eq(true);
+    const roomId = await create();
+    const status = await w.game.roomStatus(roomId);
+    expect([status.active, status.fee]).to.deep.eq([false, 100n]);
+    expect(await join(w.players[1]!, roomId)).to.eq("RoomInactive");
+
+    await expect(w.game.connect(w.players[1]!.wallet).payRoom(roomId)).to.be.revertedWithCustomError(w.game, "NotHost");
+    // a session key is only a signer of moves: it is not the host and no move kind spends
+    const session = host.key.connect(ethers.provider);
+    await (await w.owner.sendTransaction({ to: session.address, value: ethers.parseEther("1") })).wait();
+    await expect(w.game.connect(session).payRoom(roomId)).to.be.revertedWithCustomError(w.game, "NotHost");
+    expect((await w.batch([await w.move(host, 7, roomId)]))[0].error).to.eq("BadKind");
+
+    await (await w.token.mint(host.address, 40)).wait();
+    await expect(w.game.connect(host.wallet).payRoom(roomId)).to.be.reverted; // not yet an operator
+    await (await w.token.connect(host.wallet).setOperator(w.address, day())).wait();
+
+    await (await w.game.connect(host.wallet).payRoom(roomId)).wait();
+    await expect(w.game.connect(host.wallet).payRoom(roomId)).to.be.revertedWithCustomError(w.game, "PaymentPending");
+    const short = await proofOf((await w.game.roomStatus(roomId)).paid);
+    await (await w.game.activateRoom(roomId, ...short)).wait();
+    expect((await w.game.roomStatus(roomId)).active).to.eq(false);
+    expect(await balance(w, host.address, host.wallet)).to.eq(40n);
+
+    await (await w.token.mint(host.address, 100)).wait();
+    record("payRoom", (await (await w.game.connect(host.wallet).payRoom(roomId)).wait())!);
+    await expect(w.game.activateRoom(roomId, ...short)).to.be.reverted; // an old proof is not this payment
+    const paid = await proofOf((await w.game.roomStatus(roomId)).paid);
+    record("activateRoom", (await (await w.game.activateRoom(roomId, ...paid)).wait())!);
+    expect((await w.game.roomStatus(roomId)).active).to.eq(true);
+    expect(await balance(w, host.address, host.wallet)).to.eq(40n);
+    await expect(w.game.activateRoom(roomId, ...paid)).to.be.revertedWithCustomError(w.game, "NoPayment");
+    await expect(w.game.connect(host.wallet).payRoom(roomId)).to.be.revertedWithCustomError(w.game, "AlreadySet");
+    expect(await join(w.players[1]!, roomId)).to.eq("");
+  });
+
+  it("resets the quota each day and exempts bot hosts", async () => {
+    await nextDay();
+    expect((await w.game.roomStatus(await create())).active).to.eq(true);
+    const bot = w.players[2]!;
+    await (await w.game.setBot(bot.address, true)).wait();
+    for (let i = 0; i < 6; i++) expect((await w.game.roomStatus(await create(bot))).active).to.eq(true);
+  });
+});
+
+describe("a token that stops working", () => {
+  it("cannot block settlement; the reward is claimed later", async () => {
+    const w = await World.create(4);
+    await (await w.game.createPool(3, ethers.id("dict"))).wait();
+    await (await w.token.mint(w.address, 1_000_000)).wait();
+    const [a, b, c, d] = w.players as Player[];
+    const take = async (p: Player) => w.ok([await w.move(p, Kind.TakeTurn, 0)]);
+    await take(a!);
+    await w.ok([await w.words(a!, 1n, 0, [1])]);
+    await take(b!);
+    await w.ok([await w.drawing(b!, 1n, 1, 1n, 0n)]);
+    await take(c!);
+    await take(d!);
+    // a drawer who sent no real words leaves repeated zero ids, so pick two different ones
+    const card = [...new Set(slotsOf(await w.peek(FhevmType.euint128, (await w.game.page(1n, 1)).card)))];
+    await w.ok([await w.words(c!, 1n, 2, [card[0]!])]);
+    await w.ok([await w.words(d!, 1n, 2, [card[1]!])]);
+    await warp(601);
+    await (await w.token.setPaused(true)).wait();
+    const { expected } = await w.settle([1n]);
+    expect((await w.game.chain(1n)).settled).to.eq(true);
+    const owed = BigInt(expected.get(c!.address)!.rarity) * 10n;
+    expect(owed).to.be.greaterThan(0n);
+    expect(await w.game.rewardOwed(c!.address)).to.eq(owed);
+    await expect(w.game.claimReward(c!.address)).to.be.reverted;
+    expect(await w.game.rewardOwed(c!.address)).to.eq(owed);
+    await (await w.token.setPaused(false)).wait();
+    await expect(w.game.connect(w.relayer).claimReward(c!.address)).to.be.revertedWithCustomError(w.game, "NotPlayer");
+    // the owner may push it for a player without gas; the money still only goes to the player
+    await (await w.game.claimReward(c!.address)).wait();
+    expect(await balance(w, c!.address, c!.wallet)).to.eq(owed);
+    await expect(w.game.claimReward(c!.address)).to.be.revertedWithCustomError(w.game, "NothingOwed");
+  });
+});
+
+describe("daily pool", () => {
+  it("limits turns, closes with the day and prints however far each chain got", async () => {
+    const w = await World.create(3);
+    await (await w.game.createModePool(5, ethers.id("dict"), 3, true)).wait();
+    expect((await w.game.poolMode(0)).daily).to.eq(true);
+    await nextDay();
+    const [a, b] = w.players as Player[];
+    const take = async (p: Player) => (await w.batch([await w.move(p, Kind.TakeTurn, 0)]))[0].error;
+    const skip = async (p: Player) => {
+      const h = await w.game.holdOf(p.address);
+      await w.ok([await w.move(p, Kind.SkipTurn, h.chainId, Number(h.step))]);
+    };
+    expect(await take(a!)).to.eq("");
+    await w.ok([await w.words(a!, 1n, 0, [1, 2])]);
+    expect(await take(b!)).to.eq("");
+    for (let i = 0; i < 2; i++) {
+      await skip(b!);
+      expect(await take(b!)).to.eq("");
+    }
+    await skip(b!);
+    expect(await take(b!)).to.eq("TurnLimit");
+    expect(await w.game.printable(1n)).to.eq(false);
+
+    expect(await take(a!)).to.eq("");
+    const held = await w.game.holdOf(a!.address);
+    await nextDay();
+    const late = await w.words(a!, held.chainId, Number(held.step), [3]);
+    expect((await w.batch([late]))[0].error).to.be.oneOf(["DayOver", "NoHold"]);
+    expect(await w.game.printable(1n)).to.eq(true);
+    // the new day starts fresh chains and drops the closed ones from the pool
+    const before: bigint = await w.game.chainCount();
+    expect(await take(b!)).to.eq("");
+    expect((await w.game.holdOf(b!.address)).chainId).to.eq(before + 1n);
+    expect((await w.game.pool(0)).head).to.eq(before + 1n);
+    await w.settle([1n]);
+    expect((await w.game.chain(1n)).settled).to.eq(true);
+  });
+});
+
+describe("staked rooms", () => {
+  let w: World;
+  let staking: any;
+  let stakingAddress: string;
+
+  before(async () => {
+    w = await World.create(7);
+    staking = await (await ethers.getContractFactory("StakedRooms")).deploy(w.address, await w.token.getAddress());
+    stakingAddress = await staking.getAddress();
+    await (await w.game.setStakedRooms(stakingAddress)).wait();
+    for (const [i, p] of w.players.entries()) {
+      // the last player is one token short
+      await (await w.token.mint(p.address, i === 6 ? STAKE - 1n : STAKE * 3n)).wait();
+      await (await w.token.connect(p.wallet).setOperator(stakingAddress, day())).wait();
+    }
+  });
+
+  const open = async () => {
+    await (await staking.connect(w.players[0]!.wallet).create(roomData(), STAKE)).wait();
+    return (await w.game.roomCount()) as bigint;
+  };
+  const enter = async (roomId: bigint, p: Player) =>
+    record("stake enter", await (await staking.connect(p.wallet).enter(roomId, ethers.ZeroHash)).wait());
+  const confirm = async (roomId: bigint, p: Player) =>
+    record(
+      "stake confirm",
+      await (await staking.confirm(roomId, p.address, ...(await proofOf((await staking.entries(roomId, p.address)).paid)))).wait(),
+    );
+  const sit = async (roomId: bigint, players: Player[]) => {
+    for (const p of players) {
+      await enter(roomId, p);
+      await confirm(roomId, p);
+    }
+  };
+  const funds = async () => Promise.all(w.players.map((p) => balance(w, p.address, p.wallet)));
+  const claim = async (roomId: bigint, p: Player) => (await staking.claim(roomId, p.address)).wait();
+
+  it("can only be set up once and only fills through the escrow", async () => {
+    await expect(w.game.setStakedRooms(w.owner.address)).to.be.revertedWithCustomError(w.game, "AlreadySet");
+    await expect(w.game.seatStaked(1, w.owner.address, ethers.ZeroHash)).to.be.revertedWithCustomError(w.game, "StakedRoom");
+    await expect(w.game.createStakedRoom(w.owner.address, roomData())).to.be.revertedWithCustomError(w.game, "StakedRoom");
+    const roomId = await open();
+    expect((await w.game.room(roomId)).botsAllowed).to.eq(false);
+    const free = await w.move(w.players[1]!, Kind.JoinRoom, roomId, 0, { data: secretData() });
+    expect((await w.batch([free]))[0].error).to.eq("StakedRoom");
+    await expect(staking.connect(w.players[1]!.key.connect(ethers.provider)).enter(roomId, ethers.ZeroHash)).to.be.reverted;
+  });
+
+  it("seats only proven stakes, pays the best relay score and empties the escrow", async () => {
+    const [a, b, c, d, e, , broke] = w.players as Player[];
+    const roomId = await open();
+    await sit(roomId, [a!, b!, c!]);
+    await enter(roomId, broke!);
+    await confirm(roomId, broke!);
+    expect(await staking.seated(roomId, broke!.address)).to.eq(false);
+    expect(await staking.owed(roomId, broke!.address)).to.eq(0n);
+
+    await enter(roomId, d!);
+    await enter(roomId, e!);
+    await expect(enter(roomId, e!)).to.be.revertedWithCustomError(staking, "AlreadyIn");
+    await confirm(roomId, d!);
+    const late = await proofOf((await staking.entries(roomId, e!.address)).paid);
+    await confirm(roomId, e!); // paid, but the table is full now
+    expect(await staking.owed(roomId, e!.address)).to.eq(STAKE);
+    await claim(roomId, e!);
+    await expect(staking.confirm(roomId, e!.address, ...late)).to.be.revertedWithCustomError(staking, "NoPayment");
+    await expect(enter(roomId, w.players[5]!)).to.be.revertedWithCustomError(staking, "Full");
+    await expect(staking.cancel(roomId)).to.be.revertedWithCustomError(staking, "Full");
+    await expect(staking.settle(roomId)).to.be.revertedWithCustomError(staking, "NotSettled");
+    await expect(staking.refundStuck(roomId)).to.be.revertedWithCustomError(staking, "TooEarly");
+
+    const chains: bigint[] = [...(await w.game.chainsOf(roomId))];
+    const table = new (Object.getPrototypeOf(w).constructor)(
+      w.game, w.address, w.token, w.libraries, w.owner, w.relayer, w.players.slice(0, 4), w.domain,
+    ) as World;
+    (table as any).nonce = 1_000n;
+    await playRoom(table, chains);
+    await table.settle(chains);
+    await warp(12 * 86400);
+    await expect(staking.refundStuck(roomId)).to.be.revertedWithCustomError(staking, "UseSettle");
+
+    const scores = await Promise.all([a!, b!, c!, d!].map((p) => w.game.roomRelay(roomId, p.address)));
+    const best = scores.reduce((m, s) => (s > m ? s : m), 0n);
+    const winners = BigInt(scores.filter((s) => s === best).length);
+    record("stake settle", await (await staking.settle(roomId)).wait());
+    await expect(staking.settle(roomId)).to.be.revertedWithCustomError(staking, "NotOpen");
+    await expect(staking.refundStuck(roomId)).to.be.revertedWithCustomError(staking, "NotOpen");
+    let paidOut = 0n;
+    for (const [i, p] of [a!, b!, c!, d!].entries()) {
+      const owed: bigint = await staking.owed(roomId, p.address);
+      if (scores[i] !== best) expect(owed).to.eq(0n);
+      else {
+        expect(owed).to.be.gte((4n * STAKE) / winners);
+        const before = await balance(w, p.address, p.wallet);
+        await claim(roomId, p);
+        expect((await balance(w, p.address, p.wallet)) - before).to.eq(owed);
+        await expect(claim(roomId, p)).to.be.revertedWithCustomError(staking, "NothingOwed");
+      }
+      paidOut += owed;
+    }
+    expect(paidOut).to.eq(4n * STAKE);
+  });
+
+  it("refunds an unfilled table, including a stake confirmed after it closed", async () => {
+    const [a, b, c] = w.players as Player[];
+    const before = await funds();
+    const roomId = await open();
+    await sit(roomId, [a!, b!]);
+    await enter(roomId, c!);
+    await expect(staking.cancel(roomId)).to.be.revertedWithCustomError(staking, "TooEarly");
+    await warp(86401);
+    await (await staking.cancel(roomId)).wait();
+    await expect(staking.cancel(roomId)).to.be.revertedWithCustomError(staking, "NotOpen");
+    await expect(enter(roomId, w.players[3]!)).to.be.revertedWithCustomError(staking, "NotOpen");
+    await confirm(roomId, c!);
+    for (const p of [a!, b!, c!]) await claim(roomId, p);
+    expect(await funds()).to.deep.eq(before);
+  });
+
+  it("refunds a partly settled table once, after which it can no longer settle", async () => {
+    const four = w.players.slice(0, 4);
+    const before = await funds();
+    const roomId = await open();
+    await sit(roomId, four);
+    const chains: bigint[] = [...(await w.game.chainsOf(roomId))];
+    for (const wait of [46, 91, 46, 91]) {
+      await warp(wait);
+      await (await w.game.advance(roomId)).wait();
+    }
+    for (const id of chains.slice(0, 2)) await (await w.game.printChain(id)).wait();
+    await (await w.game.finalize(chains.slice(0, 2), ["0x", "0x"], ["0x", "0x"])).wait();
+    await expect(staking.settle(roomId)).to.be.revertedWithCustomError(staking, "NotSettled");
+    await warp(12 * 86400);
+    await (await staking.refundStuck(roomId)).wait();
+    await expect(staking.refundStuck(roomId)).to.be.revertedWithCustomError(staking, "NotOpen");
+    await expect(staking.settle(roomId)).to.be.revertedWithCustomError(staking, "NotOpen");
+    for (const p of four) {
+      await claim(roomId, p);
+      await expect(claim(roomId, p)).to.be.revertedWithCustomError(staking, "NothingOwed");
+    }
+    expect(await funds()).to.deep.eq(before);
+  });
+});

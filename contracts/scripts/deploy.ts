@@ -10,6 +10,8 @@ const RATE_PER_POINT = 100_000n; // 0.1 cUSDT
 const CAP_PER_CALL = 10_000_000n; // 10 cUSDT
 const TREASURY = 1_000_000_000n; // 1,000 cUSDT
 const POOL_LENGTH = 5;
+const DAILY_TURNS = 3;
+const ROOM_FEE = 1_000_000n; // 1 cUSDT past the free daily rooms
 
 async function dictionaryHash(): Promise<string> {
   // the shared package is ESM; load it natively instead of through the CommonJS loader
@@ -58,6 +60,8 @@ function botAddresses(): string[] {
 }
 
 async function main() {
+  // FHE calls from a script need a running node; the in-process network only serves tests
+  if (network.name === "hardhat") throw new Error("use --network localhost or --network sepolia");
   const [deployer] = await ethers.getSigners();
   if (!deployer) throw new Error("no deployer key: set DEPLOYER_PRIVATE_KEY");
   if ((await ethers.provider.getBalance(deployer.address)) === 0n) throw new Error(`fund ${deployer.address} first`);
@@ -71,15 +75,26 @@ async function main() {
     libraries,
     constructorArgs: [token, RATE_PER_POINT.toString(), CAP_PER_CALL.toString()],
     dictHash: hash,
+    stakedRooms: "",
     block: (await game.deploymentTransaction()!.wait())!.blockNumber,
   };
   // written before the setup transactions so a failure there never loses the address
   const dir = join(__dirname, "../deployments");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${network.name}.json`), `${JSON.stringify(record, null, 2)}\n`);
+  const save = () => writeFileSync(join(dir, `${network.name}.json`), `${JSON.stringify(record, null, 2)}\n`);
+  save();
   console.log("FaxDrift", address);
 
-  await (await game.createPool(POOL_LENGTH, hash)).wait();
+  const staking = await (await ethers.getContractFactory("StakedRooms")).deploy(address, token);
+  await staking.waitForDeployment();
+  record.stakedRooms = await staking.getAddress();
+  save();
+  await (await game.setStakedRooms(record.stakedRooms)).wait();
+  console.log("StakedRooms", record.stakedRooms);
+
+  await (await game.createPool(POOL_LENGTH, hash)).wait(); // pool 0: free join
+  await (await game.createModePool(POOL_LENGTH, hash, DAILY_TURNS, true)).wait(); // pool 1: daily roll
+  await (await game.setRoomFee(ROOM_FEE)).wait();
   for (const bot of botAddresses()) {
     await (await game.setBot(bot, true)).wait();
     console.log("bot", bot);

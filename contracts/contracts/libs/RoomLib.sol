@@ -7,19 +7,24 @@ import "../FaxDriftTypes.sol";
 
 /// @notice Hosted rooms: chain c, step s is played by seat (c + s) % seats.
 library RoomLib {
-    function create(State storage st, address player, bytes calldata data) external {
+    /// @param fee charged once the creator is past the free daily rooms; zero switches the quota off
+    function create(State storage st, address player, bytes calldata data, uint64 fee, bool staked)
+        external
+        returns (uint64 roomId)
+    {
         (uint8 seats, uint32 drawSecs, uint32 readSecs, bytes32 dictHash, bytes32 inviteHash, bool botsAllowed) =
             abi.decode(data, (uint8, uint32, uint32, bytes32, bytes32, bool));
         if (seats < 4 || seats > 12 || drawSecs < 30 || drawSecs > 1 days || readSecs < 20 || readSecs > 1 days) {
             revert IFaxDriftErrors.BadParams();
         }
-        uint64 roomId = ++st.roomCount;
+        roomId = ++st.roomCount;
         uint64 firstChain = st.chainCount + 1;
         st.chainCount += seats;
         Room storage r = st.rooms[roomId];
         r.creator = player;
         r.seats = seats;
-        r.botsAllowed = botsAllowed;
+        r.botsAllowed = botsAllowed && !staked;
+        r.staked = staked;
         r.drawSecs = drawSecs;
         r.readSecs = readSecs;
         r.firstChain = firstChain;
@@ -31,11 +36,21 @@ library RoomLib {
             c.length = seats;
         }
         emit IFaxDriftEvents.RoomCreated(roomId, player);
+        if (fee != 0 && ++st.roomsOnDay[player][block.timestamp / 1 days] > FREE_ROOMS_PER_DAY) {
+            r.fee = fee;
+            emit IFaxDriftEvents.RoomPending(roomId, fee);
+        } else {
+            r.active = true;
+        }
     }
 
-    function join(State storage st, uint64 roomId, address player, bytes32 secret, bool isBot) external {
+    function join(State storage st, uint64 roomId, address player, bytes32 secret, bool isBot, bool viaStaking)
+        external
+    {
         Room storage r = st.rooms[roomId];
         if (r.seats == 0) revert IFaxDriftErrors.UnknownRoom();
+        if (!r.active) revert IFaxDriftErrors.RoomInactive();
+        if (r.staked != viaStaking) revert IFaxDriftErrors.StakedRoom();
         if (r.joined == r.seats) revert IFaxDriftErrors.RoomFull();
         if (st.seatOf[roomId][player] != 0) revert IFaxDriftErrors.AlreadySeated();
         if (r.inviteHash != 0 && keccak256(abi.encode(secret)) != r.inviteHash) revert IFaxDriftErrors.BadInvite();

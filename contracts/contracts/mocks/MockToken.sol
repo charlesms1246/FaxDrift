@@ -9,6 +9,17 @@ import {ERC7984} from "@openzeppelin/confidential-contracts/token/ERC7984/ERC798
 contract MockToken is ERC7984, ZamaEthereumConfig {
     constructor() ERC7984("Mock cUSDT", "cUSDTm", "") {}
 
+    bool public paused;
+
+    function setPaused(bool value) external {
+        paused = value;
+    }
+
+    function _update(address from, address to, euint64 amount) internal override returns (euint64) {
+        require(!paused, "paused");
+        return super._update(from, to, amount);
+    }
+
     function mint(address to, uint64 amount) external {
         _mint(to, FHE.asEuint64(amount));
     }
