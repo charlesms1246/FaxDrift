@@ -9,6 +9,7 @@ import { env, envAddress, envKey } from "./env.ts";
 import { createFhe } from "./fhe.ts";
 import { Keeper } from "./keeper.ts";
 import { createRelayerServer } from "./http.ts";
+import { Links } from "./links.ts";
 import { Budget } from "./limits.ts";
 import { Relayer } from "./relayer.ts";
 import { Indexer, Stats } from "./stats.ts";
@@ -94,7 +95,7 @@ if (process.env.DEPLOY_BLOCK !== undefined) {
 
 const port = Number(env("PORT", "8787"));
 createRelayerServer({
-  relayer, blobs, reports, votes, stats, budget, publicClient, walletClient, contract, chainId,
+  relayer, blobs, reports, votes, stats, links: new Links(), budget, publicClient, walletClient, contract, chainId,
   publicRpcUrl: env("PUBLIC_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com"),
   allowedOrigins: env("ALLOWED_ORIGINS", "http://localhost:5173").split(","),
   trustProxy: env("TRUST_PROXY", "0") === "1",
