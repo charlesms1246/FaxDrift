@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
+import { checkBuildEnv } from "./build-env.ts";
 
 const isolation = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -15,11 +16,14 @@ const production = (relayer: string) => ({
   "X-Content-Type-Options": "nosniff",
 });
 
-export default defineConfig(({ mode }) => ({
-  plugins: [react()],
-  // The shared sources have their own node_modules; bundle one copy of each library.
-  resolve: { dedupe: ["viem", "fflate"] },
-  server: { headers: isolation, fs: { allow: [".."] } },
-  preview: { headers: production(loadEnv(mode, process.cwd()).VITE_RELAYER_URL ?? "") },
-  worker: { format: "es" },
-}));
+export default defineConfig(({ command, mode }) => {
+  if (command === "build" && mode === "production") checkBuildEnv(loadEnv(mode, process.cwd()));
+  return {
+    plugins: [react()],
+    // The shared sources have their own node_modules; bundle one copy of each library.
+    resolve: { dedupe: ["viem", "fflate"] },
+    server: { headers: isolation, fs: { allow: [".."] } },
+    preview: { headers: production(loadEnv(mode, process.cwd()).VITE_RELAYER_URL ?? "") },
+    worker: { format: "es" },
+  };
+});

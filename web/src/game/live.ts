@@ -1,7 +1,8 @@
 import { encodeAbiParameters, getAddress, isAddress, keccak256, parseEventLogs, type Hex } from "viem";
-import { delegateTypes, revokeTypes } from "../../../shared/src/codec.ts";
+import { delegateTypes } from "../../../shared/src/codec.ts";
 import { gameAbi, stakedAbi, tokenAbi, usdtAbi } from "./abi.ts";
 import type { ChainDeps, Wallet } from "./chain.ts";
+import { revokeKey } from "./revoke.ts";
 import type {
   Address, Board, LinkRequest, Live, PlayerStats, Progress, RoomSettings, RoomStatus, StakedTable, Standing,
 } from "./types.ts";
@@ -233,13 +234,7 @@ export class LiveChain implements Live {
   }
 
   async revokeLink(sessionKey: Address, progress: Progress) {
-    const wallet = this.wallet();
-    progress("Sign in your wallet");
-    const playerSig = await wallet.signTypedData({
-      domain: this.domain(), types: revokeTypes, primaryType: "Revoke", message: { player: wallet.address, sessionKey },
-    });
-    const hash = await this.deps.api.revoke({ player: wallet.address, sessionKey, playerSig });
-    await this.deps.receiptLogs(hash);
+    await revokeKey(this.deps, this.wallet(), this.domain(), sessionKey, progress);
     this.saveLinks(this.linkedKeys().filter((k) => k.sessionKey !== sessionKey));
   }
 }

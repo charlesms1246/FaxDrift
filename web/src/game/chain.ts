@@ -2,12 +2,13 @@ import { bytesToHex, encodeAbiParameters, hexToBytes, keccak256, parseEventLogs,
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   Award as AwardId, buildReal, delegateTypes, eip712Domain, MoveKind, moveMessage, moveTypes, packWords,
-  revokeTypes, unpackCard, unpackWords, voteTypes, type Move,
+  unpackCard, unpackWords, voteTypes, type Move,
 } from "../../../shared/src/codec.ts";
 import { open, seal } from "../../../shared/src/seal.ts";
 import { scoreChain, type Points } from "../../../shared/src/score.ts";
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../../shared/src/strokes.ts";
 import { gameAbi } from "./abi.ts";
+import { retireKey, revokeKey } from "./revoke.ts";
 import { LiveChain, roomData } from "./live.ts";
 import type { RelayerApi } from "./relayer.ts";
 import type {
@@ -134,12 +135,7 @@ export class ChainGame implements Game {
     const wallet = this.need();
     const session = this.session();
     if (!session) return;
-    const playerSig = await wallet.signTypedData({
-      domain: this.domain(), types: revokeTypes, primaryType: "Revoke",
-      message: { player: wallet.address, sessionKey: session.sessionKey },
-    });
-    const hash = await this.deps.api.revoke({ player: wallet.address, sessionKey: session.sessionKey, playerSig });
-    await this.deps.receiptLogs(hash);
+    await revokeKey(this.deps, wallet, this.domain(), session.sessionKey, () => {});
     this.deps.storage.removeItem(this.key("session"));
     this.wallet = null;
   }
@@ -374,9 +370,12 @@ export class ChainGame implements Game {
     const wallet = this.need();
     const soon = Math.floor(Date.now() / 1000) + RENEW_SECS;
     const current = this.storedSession();
+    let replaced: Address | null = null;
     if (current) {
       const address = privateKeyToAccount(current.key).address;
-      if (Number(await this.deps.read("delegationExpiry", [wallet.address, address])) > soon) return current;
+      const expiry = Number(await this.deps.read("delegationExpiry", [wallet.address, address]));
+      if (expiry > soon) return current;
+      if (expiry > soon - RENEW_SECS) replaced = address;
     }
     const session: StoredSession = { key: generatePrivateKey(), expiry: soon - RENEW_SECS + SESSION_SECS };
     const account = privateKeyToAccount(session.key);
@@ -393,6 +392,7 @@ export class ChainGame implements Game {
     });
     await this.deps.receiptLogs(hash);
     this.deps.storage.setItem(this.key("session"), JSON.stringify(session));
+    if (replaced) await retireKey(this.deps, wallet, this.domain(), replaced, progress);
     return session;
   }
 
@@ -424,11 +424,22 @@ export class ChainGame implements Game {
     for (let waited = 0; waited < MOVE_SECS * 1000; waited += this.deps.pollMs ?? 1500) {
       const status = await this.deps.api.status(moveId);
       if (status.status === "failed") throw new Error(`The fax bounced: ${bounceReason(String(status.error ?? "rejected"))}`);
-      if (status.status === "applied" && status.txHash) return this.deps.receiptLogs(status.txHash);
+      if (status.status === "applied" && status.txHash) return this.confirmed(status.txHash, unsigned);
       progress(status.status === "sent" ? "Transmitting on-chain" : "In the queue");
       await new Promise((r) => setTimeout(r, this.deps.pollMs ?? 1500));
     }
     throw new Error("The line timed out");
+  }
+
+  /** The relayer's word is not enough: the receipt it names must show this very move succeeding. */
+  private async confirmed(hash: Hex, move: { player: Address; nonce: bigint }): Promise<Log[]> {
+    const logs = await this.deps.receiptLogs(hash);
+    const result = parseEventLogs({ abi: gameAbi, eventName: "MoveResult", logs }).find(
+      (l) => same(l.address, this.deps.contract) && same(l.args.player, move.player) && l.args.nonce === move.nonce,
+    );
+    if (!result) throw new Error("The relayer reported a move that is not on-chain");
+    if (!result.args.ok) throw new Error(`The fax bounced: ${bounceReason(result.args.errorSelector)}`);
+    return logs;
   }
 
   private page(chainId: bigint, step: number) {

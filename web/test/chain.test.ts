@@ -35,14 +35,16 @@ async function world() {
   ];
   const sent: Move[] = [];
   const direct: Move[] = [];
+  const written: string[] = [];
   const encrypted: FheInput[][] = [];
   const state = {
     blob, onChain: blob, settled: true, chainStep: 1, relayer: "0x2222222222222222222222222222222222222222" as Hex | null, user: "" as string, handles: [h(1), h(2), h(3), h(4), h(5), h(6)],
     points: [{ player: owner.address as string, relay: 2, rarity: 0 }],
+    lies: false, revoked: false, relayerRevokes: true,
   };
   const storage = new Map<string, string>();
   const api = {
-    delegate: async () => h(99), revoke: async () => h(99), move: async (m: Move) => String(sent.push(m)),
+    delegate: async () => h(99), revoke: async () => { state.revoked ||= state.relayerRevokes; return h(99); }, move: async (m: Move) => String(sent.push(m)),
     status: async () => ({ status: "applied", txHash: h(100) }), blob: async () => state.blob,
   } as unknown as RelayerApi;
   const deps: ChainDeps = {
@@ -55,6 +57,7 @@ async function world() {
     },
     read: async (fn, args = []) => {
       if (fn === "delegationExpiry") return 0n;
+      if (fn === "sessionRevoked") return state.revoked;
       if (fn === "holdOf") return { chainId: 0n, step: 0, expiry: 0 };
       if (fn === "chain") return { length: 3, printed: true, settled: state.settled, dictHash: h(7) };
       if (fn === "page") return pages[Number(args[1])];
@@ -64,7 +67,14 @@ async function world() {
     },
     readAt: async () => { throw new Error("unexpected"); },
     chainTime: async () => 0,
-    receiptLogs: async (): Promise<Log[]> => [{
+    receiptLogs: async (): Promise<Log[]> => [...(state.lies ? [] : sent.slice(-1).map((m) => ({
+      address: contract,
+      topics: encodeEventTopics({ abi: gameAbi, eventName: "MoveResult" }),
+      data: encodeAbiParameters(
+        [{ type: "uint256" }, { type: "address" }, { type: "uint64" }, { type: "bool" }, { type: "bytes4" }],
+        [0n, m.player, m.nonce, true, "0x00000000"],
+      ),
+    } as unknown as Log))), {
       address: contract,
       topics: encodeEventTopics({ abi: gameAbi, eventName: "TurnTaken", args: { chainId: 1n, player: owner.address } }),
       data: encodeAbiParameters([{ type: "uint8" }, { type: "uint64" }], [state.chainStep, BigInt(Math.floor(Date.now() / 1000) + 600)]),
@@ -74,12 +84,12 @@ async function world() {
     relayerAddress: async () => state.relayer,
     sealedFromChain: async () => state.onChain,
     connectWallet: async () => ({
-      address: owner.address, signTypedData: (d) => owner.signTypedData(d as never), write: async (_to, _abi, fn, args) => { if (fn === "applyMove") direct.push(args[0] as Move); return []; },
+      address: owner.address, signTypedData: (d) => owner.signTypedData(d as never), write: async (_to, _abi, fn, args) => { if (fn === "applyMove") direct.push(args[0] as Move); if (fn === "revoke") state.revoked = true; written.push(fn); return []; },
     }),
   };
   const game = new ChainGame(deps);
   await game.connect(quiet);
-  return { game, direct, sent, encrypted, state, strokes, pages, storage };
+  return { game, written, direct, sent, encrypted, state, strokes, pages, storage };
 }
 
 describe("chain game", () => {
@@ -155,6 +165,28 @@ describe("chain game", () => {
     expect(direct).toHaveLength(1);
     expect(direct[0]).toMatchObject({ player: owner.address, sessionKey: owner.address, sig: "0x" });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("an untrustworthy relayer", () => {
+  it("cannot pass off a move that never happened", async () => {
+    const { game, state } = await world();
+    state.lies = true;
+    await expect(game.joinRoom("1", "", quiet)).rejects.toThrow("not on-chain");
+  });
+
+  it("does not get a wallet transaction when it really revoked", async () => {
+    const { game, written } = await world();
+    await game.revokeSession();
+    expect(written).toEqual([]);
+  });
+
+  it("is bypassed when it only claims to have revoked", async () => {
+    const { game, state, written } = await world();
+    state.relayerRevokes = false;
+    await game.revokeSession();
+    expect(written).toEqual(["revoke"]);
+    expect(game.session()).toBeNull();
   });
 });
 
