@@ -41,7 +41,7 @@ export function move(v: unknown): Move {
     return hex;
   });
   const kind = Number(uint(m.kind, "kind", 8));
-  if (kind < 1 || kind > 6) fail("kind");
+  if (kind < 1 || kind > 7) fail("kind");
   return {
     player: address(m.player, "player"),
     sessionKey: address(m.sessionKey, "sessionKey"),

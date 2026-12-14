@@ -8,6 +8,7 @@ export const gameAbi = parseAbi([
   "function roomCount() view returns (uint256)",
   "function chainCount() view returns (uint256)",
   "function room(uint256 roomId) view returns (RoomView)",
+  "function roomShape(uint256 roomId) view returns (bool teams, uint8 steps)",
   "function seatsOf(uint256 roomId) view returns (address[])",
   "function chainsOf(uint256 roomId) view returns (uint256[])",
   "function chain(uint256 chainId) view returns (ChainView)",
@@ -35,6 +36,8 @@ export interface GameReader {
   roomCount(): Promise<bigint>;
   chainCount(): Promise<bigint>;
   room(id: bigint): Promise<RoomView>;
+  /** Team relay rooms have two chains and fewer steps than seats. */
+  roomShape(id: bigint): Promise<readonly [boolean, number]>;
   seatsOf(id: bigint): Promise<readonly Hex[]>;
   chainsOf(id: bigint): Promise<readonly bigint[]>;
   chain(id: bigint): Promise<ChainView>;
@@ -50,6 +53,7 @@ export function gameReader(client: PublicClient, address: Hex): GameReader {
     roomCount: () => read("roomCount"),
     chainCount: () => read("chainCount"),
     room: (id) => read("room", [id]),
+    roomShape: (id) => read("roomShape", [id]),
     seatsOf: (id) => read("seatsOf", [id]),
     chainsOf: (id) => read("chainsOf", [id]),
     chain: (id) => read("chain", [id]),

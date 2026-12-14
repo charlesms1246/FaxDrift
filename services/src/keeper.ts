@@ -52,7 +52,7 @@ export class Keeper {
       await this.attempt(`room ${id}`, async () => {
         const room = await game.room(id);
         if (room.joined < room.seats) return;
-        if (room.round >= room.seats) this.doneRooms.add(id);
+        if (room.round >= (await game.roomShape(id))[1]) this.doneRooms.add(id);
         else if (now > room.deadline) await write("advance", [id]);
       });
     }

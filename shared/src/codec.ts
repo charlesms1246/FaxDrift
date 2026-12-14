@@ -1,7 +1,7 @@
 import { encodePacked, keccak256, type Hex } from "viem";
 
 export const MoveKind = {
-  CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6,
+  CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6, CreateTeamRoom: 7,
 } as const;
 
 export interface Move {

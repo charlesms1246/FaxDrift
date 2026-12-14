@@ -97,7 +97,7 @@ export class BotRunner {
     let botSeats = 0;
     for (let id = 1n; id <= rooms; id++) {
       const room = await game.room(id);
-      if (room.round >= room.seats) continue;
+      if (room.round >= (await game.roomShape(id))[1]) continue;
       for (const seat of await game.seatsOf(id)) {
         if (botSet.has(seat.toLowerCase())) botSeats++;
         else people.add(seat.toLowerCase());
@@ -126,7 +126,8 @@ export class BotRunner {
   private async room(id: bigint) {
     const { game, bots } = this.deps;
     const room = await game.room(id);
-    if (room.round >= room.seats) return;
+    const [teams, steps] = await game.roomShape(id);
+    if (room.round >= steps) return;
     const seats = (await game.seatsOf(id)).map((a) => a.toLowerCase());
     if (room.joined < room.seats) return this.fill(id, room.botsAllowed && room.inviteHash === ZERO, seats);
     const chains = await game.chainsOf(id);
@@ -134,7 +135,9 @@ export class BotRunner {
     for (const bot of bots) {
       const seat = seats.indexOf(bot.account.address.toLowerCase());
       if (seat < 0) continue;
-      const chainId = chains[(((seat - room.round) % n) + n) % n]!;
+      // Classic: chain c, step s belongs to seat (c + s) % n. Teams: seat 2(s - 1) + t plays team t's step s.
+      if (teams && Math.floor(seat / 2) !== room.round - 1) continue;
+      const chainId = chains[teams ? seat % 2 : (((seat - room.round) % n) + n) % n]!;
       const page = await game.page(chainId, room.round);
       if (page.submitted || !this.once(`${bot.account.address}:${chainId}:${room.round}`)) continue;
       await this.turn(bot, chainId, room.round);

@@ -24,6 +24,7 @@ function world(over: Partial<RoomView> = {}) {
     roomCount: async () => 1n,
     chainCount: async () => BigInt(chains.size),
     room: async () => room,
+    roomShape: async () => [false, room.seats],
     seatsOf: async () => seats,
     chainsOf: async () => [1n, 2n, 3n, 4n],
     chain: async (id) => chains.get(id)!,
@@ -184,4 +185,18 @@ test("a finalize that does not fit is split", async () => {
   });
   await keeper.tick();
   assert.deepEqual(done, [[1n, 2n], [4n]]);
+});
+
+test("in a team room only the two bots whose turn it is act, on their own team's chain", async () => {
+  const w = world({ seats: 4, joined: 4, round: 2 });
+  w.game.roomShape = async () => [true, 3];
+  w.game.chainsOf = async () => [1n, 2n];
+  const clock = { t: 0 };
+  const s = botSetup(w, new Map(), clock);
+  w.seats.push(s.bots[0]!.account.address, human, s.bots[1]!.account.address, s.bots[2]!.account.address);
+  await s.runner.tick();
+  assert.deepEqual(s.sent.map((m) => [m.player, m.target, m.step]), [
+    [s.bots[1]!.account.address, 1n, 2],
+    [s.bots[2]!.account.address, 2n, 2],
+  ]);
 });
