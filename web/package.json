@@ -9,13 +9,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.7",
-    "@zama-fhe/react-sdk": "^3.9.2",
     "@zama-fhe/sdk": "^3.9.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "viem": "^2.58.13",
-    "wagmi": "^3.7.12"
+    "viem": "^2.58.13"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
