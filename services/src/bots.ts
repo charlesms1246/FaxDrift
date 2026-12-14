@@ -251,7 +251,9 @@ export class BotRunner {
       const seen = await picture();
       // Custom room dictionaries are not stored here, so their ids have no words to offer a model.
       if (!seen || !allowed || !this.deps.guess || chain.dictHash !== hash) return [];
-      return (await this.deps.guess(seen, ids.map((id) => words[id]!))).map((i) => ids[i]!);
+      const picked = (await this.deps.guess(seen, ids.map((id) => words[id]!))).map((i) => ids[i]!);
+      console.log(`bots: model picked ${picked.length} words in room ${chain.roomId}`);
+      return picked;
     } catch (e) {
       // A drawing that does not match the chain must still stop the move.
       if ((e as Error).message === "drawing does not match its hash") throw e;
