@@ -91,6 +91,7 @@ From one 4-seat room on Sepolia (one scripted player, three bots):
 | Submit words | 1.56M |
 | Submit drawing, with the next card | 2.40M |
 | Submit the last drawing | 1.11M |
+| Submit a Lossy Fax code, with the next card (last drawing) | 3.85M (2.21M) |
 | Print one chain | 0.92M |
 | Finalize four chains | 2.33M |
 
