@@ -3,6 +3,7 @@ import { buildDictionary } from "../../../shared/src/dictionary.ts";
 import { scoreChain } from "../../../shared/src/score.ts";
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../../shared/src/strokes.ts";
 import { doodle } from "./doodle.ts";
+import { lossyCodec } from "./lossy.ts";
 import type { Address, Award, Check, Game, PrintedChain, Room, RoomSettings, Tally, Turn } from "./types.ts";
 
 const HOLD_MS = 10 * 60_000;
@@ -20,6 +21,7 @@ const randomMask = () => shuffle([0, 1, 2, 3, 4, 5, 6, 7]).slice(0, 3).reduce((m
 interface Chain extends PrintedChain {
   /** step of the next page to be written */
   step: number;
+  lossy?: boolean;
   words: number[];
   touched: Set<string>;
   pool: string | null;
@@ -33,6 +35,8 @@ export class FakeGame implements Game {
   readonly mode = "practice" as const;
   readonly live = null;
   private me: Address | null = null;
+  /** Loaded with the first Lossy Fax room. */
+  private codec: Awaited<ReturnType<typeof lossyCodec>> | null = null;
   private rooms: FakeRoom[] = [];
   private chains: Chain[] = [];
   private votes = new Map<string, number>();
@@ -57,6 +61,7 @@ export class FakeGame implements Game {
     this.need();
     if (settings.seats < 4 || settings.seats > 12) throw new Error("A room has 4 to 12 seats");
     progress("Dialling the room");
+    if (settings.lossy) this.codec = await lossyCodec();
     await this.wait();
     this.rooms.push({ settings: { ...settings }, taken: [], round: 0, deadline: 0, chains: [] });
     return String(this.rooms.length - 1);
@@ -74,6 +79,7 @@ export class FakeGame implements Game {
     if (room.settings.botsAllowed) while (room.taken.length < room.settings.seats) room.taken.push(BOT(room.taken.length));
     if (room.taken.length === room.settings.seats) {
       room.chains = room.taken.map((p) => this.newChain(room.settings.dictHash, room.settings.seats, p, null));
+      for (const c of room.chains) c.lossy = room.settings.lossy;
       this.openRound(room);
     }
   }
@@ -82,7 +88,7 @@ export class FakeGame implements Game {
     const r = this.fakeRoom(roomId);
     const seat = this.me ? r.taken.indexOf(this.me) : -1;
     return {
-      id: roomId, creator: ME, teams: false, steps: r.settings.seats, teamScores: null, seats: r.settings.seats, taken: [...r.taken], mySeat: seat < 0 ? null : seat,
+      id: roomId, creator: ME, teams: false, lossy: !!r.settings.lossy, steps: r.settings.seats, teamScores: null, seats: r.settings.seats, taken: [...r.taken], mySeat: seat < 0 ? null : seat,
       round: r.round, started: r.chains.length > 0, finished: r.chains.length > 0 && r.round >= r.settings.seats,
       deadline: r.deadline, dictHash: r.settings.dictHash, chainIds: r.chains.map((c) => c.id),
     };
@@ -218,9 +224,9 @@ export class FakeGame implements Game {
   private turnFor(chain: Chain, deadline: number): Turn {
     const base = { chainId: chain.id, step: chain.step, deadline, dictHash: chain.dictHash };
     if (chain.step === 0) return { ...base, kind: "prompt", card: [...chain.promptCard] };
-    if (chain.step % 2 === 1) return { ...base, kind: "draw", words: [...chain.words], slotMask: chain.mask };
+    if (chain.step % 2 === 1) return { ...base, kind: "draw", words: [...chain.words], slotMask: chain.mask, lossy: chain.lossy };
     const drawing = chain.drawings[chain.drawings.length - 1]!;
-    return { ...base, kind: "read", card: [...drawing.card], strokes: drawing.strokes ?? [] };
+    return { ...base, kind: "read", card: [...drawing.card], strokes: drawing.strokes ?? [], code: drawing.code };
   }
 
   private writeWords(chain: Chain, player: string, ids: number[]) {
@@ -237,7 +243,8 @@ export class FakeGame implements Game {
     // Stand-in for the on-chain card: real words at the masked slots, random decoys elsewhere.
     const real = unpackCard(buildReal(chain.mask, chain.words));
     const card = randomCard().map((decoy, i) => (strokes && chain.words.length && (chain.mask >> i) & 1 ? real[i]! : decoy));
-    chain.drawings.push({ step: chain.step, drawer, card, mask: strokes && chain.words.length ? chain.mask : undefined, strokes, readings: [] });
+    const code = chain.lossy && strokes ? this.codec!.encodeDrawing(strokes) : undefined;
+    chain.drawings.push({ step: chain.step, drawer, card, mask: strokes && chain.words.length ? chain.mask : undefined, strokes: code ? null : strokes, code, readings: [] });
     chain.step++;
   }
 

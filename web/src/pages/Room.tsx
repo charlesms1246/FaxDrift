@@ -1,6 +1,7 @@
 import type { Room } from "../game/types.ts";
 import { useEffect, useState } from "react";
 import { decodeFilters, remember } from "../game/dictionaries.ts";
+import { MODEL_NOTICE, modelFailed } from "../game/model.ts";
 import { PayPanel, StakePanel } from "../ui/RoomMoney.tsx";
 import { TurnView } from "../ui/TurnView.tsx";
 import { Connect, Oops, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
@@ -15,14 +16,16 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
     const turn = room.mySeat !== null && room.started && !room.finished ? await game.roomTurn(id) : null;
     const status = game.live && !room.started ? await game.live.roomStatus(id) : null;
     const staked = game.live ? status?.staked ?? (await game.live.roomStatus(id)).staked : false;
-    return { room, turn, status, staked };
+    // A failed lookup must not take the room down with it.
+    const model = !!game.live && !room.finished && await game.live.modelBots(id).then((m) => m.allowed, () => false);
+    return { room, turn, status, staked, model };
   }, [id], POLL_MS);
   const [copied, setCopied] = useState(false);
   const [, setNow] = useState(0);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
   if (!state.data) return state.error ? <Oops error={state.error} /> : <Wait stage="Finding the room" />;
-  const { room, turn, status, staked } = state.data;
+  const { room, turn, status, staked, model } = state.data;
   const me = game.player();
   if (stage) return <Wait stage={stage} />;
 
@@ -32,6 +35,9 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
         <h2>Room {id} · {room.finished ? "printed" : room.started ? room.teams ? `round ${room.round} of ${room.steps - 1}` : `round ${room.round + 1} of ${room.steps}` : `${room.taken.length} of ${room.seats} seats`}</h2>
         <ol>{Array.from({ length: room.seats }, (_, i) => <li key={i} data-taken={!!room.taken[i]}>{room.teams && <b>{i % 2 ? "B" : "A"} </b>}{room.taken[i] ? who(room.taken[i]!, me) : "empty"}</li>)}</ol>
       </div>
+      {room.lossy && <p>Lossy Fax: drawings arrive blurred.</p>}
+      {model && <p className="warn">{MODEL_NOTICE}</p>}
+      {!model && modelFailed.has(id) && <p className="warn">The server did not accept the hosted model for this room, so its bots will not use it.</p>}
       {status && !status.active && <PayPanel id={id} status={status} host={room.creator === me} onDone={state.reload} />}
       {staked && <StakePanel id={id} secret={secret} room={room} onDone={state.reload} />}
       {!staked && status?.active !== false && room.mySeat === null && !room.started && (

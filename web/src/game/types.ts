@@ -11,6 +11,8 @@ export interface RoomSettings {
   botsAllowed: boolean;
   /** Two teams race the same hidden prompt; needs 4, 8 or 12 seats. */
   teams?: boolean;
+  /** Drawings travel as 1,024-bit codes and arrive blurred. */
+  lossy?: boolean;
   dictHash: Address;
   /** Empty for a public room. */
   inviteSecret: string;
@@ -21,6 +23,7 @@ export interface Room {
   creator: string;
   seats: number;
   teams: boolean;
+  lossy: boolean;
   /** Pages per chain, prompt included; the room is finished when round reaches it. */
   steps: number;
   /** Relay totals of the even and the odd seats, once a team room has finished. */
@@ -38,8 +41,9 @@ export interface Room {
 interface TurnBase { chainId: string; step: number; deadline: number; dictHash: Address }
 export type Turn = TurnBase & (
   | { kind: "prompt"; card: number[] }
-  | { kind: "draw"; words: number[]; slotMask: number }
-  | { kind: "read"; card: number[]; strokes: Stroke[] }
+  | { kind: "draw"; words: number[]; slotMask: number; lossy?: boolean }
+  /** A Lossy Fax page arrives as a code; strokes is then empty. */
+  | { kind: "read"; card: number[]; strokes: Stroke[]; code?: bigint[] }
 );
 
 export interface PrintedReading { player: string; words: number[] }
@@ -50,6 +54,8 @@ export interface PrintedDrawing {
   /** Slot mask the received words had to go in; absent if none was dealt or revealed. */
   mask?: number;
   strokes: Stroke[] | null;
+  /** The revealed code of a Lossy Fax page. */
+  code?: bigint[];
   readings: PrintedReading[];
 }
 export interface PrintedChain {
@@ -117,6 +123,11 @@ export interface Live {
   /** Standing votes for tomorrow's community prompt. */
   prompts(): Promise<{ day: number; rows: PromptRow[] }>;
   votePrompt(day: number, words: number[]): Promise<void>;
+
+  /** Whether this server has a hosted model, and whether the room's host let bots use it. */
+  modelBots(roomId: string): Promise<{ allowed: boolean; available: boolean }>;
+  /** Only the room's creator is accepted. Drawings in that room are sent to the model before the print. */
+  allowModelBots(roomId: string): Promise<void>;
 
   leaderboard(season: "current" | "all"): Promise<Board>;
   playerStats(player: Address): Promise<PlayerStats>;

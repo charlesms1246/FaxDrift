@@ -3,6 +3,7 @@ import { scoreChain } from "../../../shared/src/score.ts";
 import { wordsFor } from "../game/dictionaries.ts";
 import { AWARDS, type Award, type PrintedChain } from "../game/types.ts";
 import { DrawingView } from "../draw/DrawingView.tsx";
+import { LossyView } from "../draw/LossyView.tsx";
 import { hitStreak } from "../game/streak.ts";
 import { shareCard } from "../ui/share.ts";
 import { Tip } from "../ui/Tip.tsx";
@@ -80,11 +81,12 @@ export function Roll({ id }: { id: string }) {
         <div key={d.step}>
           <Sheet from={who(d.drawer, me)} to="reader" page={`${d.step + 1}/${pages}`}>
             {hidden.has(`${id}:${d.step}`) || reported.includes(d.step) ? <p>This page was reported and is hidden.</p>
+              : d.code ? <LossyView code={d.code} label={`Blurred drawing at step ${d.step}`} />
               : d.strokes ? <DrawingView strokes={d.strokes} label={`Drawing at step ${d.step}`} replayable />
               : <p>Blank page: the drawer missed the deadline.</p>}
             {votes(d.step, ["drift"])}
             <Tip to={d.drawer} />
-            {d.strokes && !reported.includes(d.step) && (
+            {(d.strokes || d.code) && !reported.includes(d.step) && (
               <button className="ghost danger" onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
                 Report drawing
               </button>

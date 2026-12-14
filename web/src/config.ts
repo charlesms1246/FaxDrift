@@ -11,7 +11,7 @@ export const FEATURES = {
   tips: true,
   community: true,
   oddOneOut: true,
-  lossyFax: false,
+  lossyFax: true,
   communityPrompts: true,
   badges: false,
   seasonPrizes: false,

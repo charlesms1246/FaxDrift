@@ -40,7 +40,7 @@ async function world() {
   const state = {
     blob, onChain: blob, settled: true, chainStep: 1, relayer: "0x2222222222222222222222222222222222222222" as Hex | null, user: "" as string, handles: [h(1), h(2), h(3), h(4), h(5), h(6)],
     points: [{ player: owner.address as string, relay: 2, rarity: 0 }],
-    lies: false, roomId: 0n, revoked: false, relayerRevokes: true,
+    lies: false, roomId: 0n, lossy: false, code: [ZERO, ZERO, ZERO, ZERO] as Hex[], revoked: false, relayerRevokes: true,
   };
   const storage = new Map<string, string>();
   const api = {
@@ -63,6 +63,8 @@ async function world() {
       if (fn === "page") return pages[Number(args[1])];
       if (fn === "handlesOf") return state.handles;
       if (fn === "sideReadings") return [];
+      if (fn === "room") return { lossy: state.lossy };
+      if (fn === "codeOf") return state.code;
       throw new Error(`unexpected ${fn}`);
     },
     readAt: async () => { throw new Error("unexpected"); },
@@ -89,7 +91,7 @@ async function world() {
   };
   const game = new ChainGame(deps);
   await game.connect(quiet);
-  return { game, written, direct, sent, encrypted, state, strokes, pages, storage };
+  return { clear, game, written, direct, sent, encrypted, state, strokes, pages, storage };
 }
 
 describe("chain game", () => {
@@ -176,6 +178,27 @@ describe("a prompt written by the contract", () => {
       pages[0] = page({ submitted: true, author: contract, card: h(1), words: h(2) });
       expect(await game.print("1")).toMatchObject({ byGame: true, house });
     }
+  });
+});
+
+describe("a Lossy Fax room", () => {
+  it("submits the drawing as four encrypted words and nothing sealed", async () => {
+    const { game, sent, encrypted, strokes, state } = await world();
+    Object.assign(state, { roomId: 4n, lossy: true });
+    const turn = await game.takeTurn("0", quiet);
+    await game.submitDrawing(turn, strokes, quiet);
+    expect(sent.at(-1)).toMatchObject({ kind: MoveKind.SubmitCode, sealedDrawing: "0x" });
+    expect(encrypted.at(-1)!.map((v) => v.type)).toEqual(["eaddress", "euint256", "euint256", "euint256", "euint256", "euint128"]);
+  });
+
+  it("reads and prints the code, although the page has no sealed drawing", async () => {
+    const { game, state, pages, clear } = await world();
+    const code = [h(20), h(21), h(22), h(23)];
+    code.forEach((handle, i) => { clear[handle] = BigInt(i + 1); });
+    Object.assign(state, { roomId: 4n, lossy: true, code, chainStep: 2 });
+    pages[1] = page({ submitted: true, card: h(4), slotMask: h(3) });
+    expect(await game.takeTurn("0", quiet)).toMatchObject({ kind: "read", strokes: [], code: [1n, 2n, 3n, 4n] });
+    expect((await game.print("1")).drawings[0]).toMatchObject({ strokes: null, code: [1n, 2n, 3n, 4n] });
   });
 });
 

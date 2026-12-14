@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
 import { communitySecret, MAX_CODE, normalizeCode } from "../game/community.ts";
 import { encodeFilters, remember } from "../game/dictionaries.ts";
-import { Connect, Locked, Oops, useAction, useGame, useUnlocked, Wait } from "../ui/shared.tsx";
+import { MODEL_CONSENT, modelFailed } from "../game/model.ts";
+import { Connect, Locked, Oops, useAction, useGame, useLoad, useUnlocked, Wait } from "../ui/shared.tsx";
 
 export const roomLink = (roomId: string, filters: string, secret: string) =>
   `#/room/${roomId}?d=${encodeURIComponent(filters)}&s=${secret}`;
@@ -28,10 +29,16 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
   const [stake, setStake] = useState("1");
   const canStake = useUnlocked("staked");
   const canCommunity = useUnlocked("community");
+  const canLossy = useUnlocked("lossyFax");
+  const [lossy, setLossy] = useState(false);
   const [code, setCode] = useState(given);
   const community = canCommunity && code.trim() ? normalizeCode(code) : null;
   const badCode = canCommunity && !!code.trim() && !community;
   const closed = isPrivate || !!community;
+  const botsOn = bots && !closed && !staked;
+  // Room 0 never exists; asking about it only tells whether this server has a model at all.
+  const model = useLoad(async () => (game.live ? (await game.live.modelBots("0")).available : false), []);
+  const [readers, setReaders] = useState(false);
 
   const create = (e: FormEvent) => {
     e.preventDefault();
@@ -39,10 +46,15 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
       const filters: DictionaryFilters = { packs, level, custom: custom.split(",").map(sanitizeWord).filter(Boolean) };
       const { hash } = remember(filters);
       const inviteSecret = community ? communitySecret(community) : isPrivate ? newSecret() : "";
-      const settings = { seats, drawSecs, readSecs, botsAllowed: bots && !closed && !staked, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret };
+      const settings = { seats, drawSecs, readSecs, botsAllowed: botsOn, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret, lossy: lossy && canLossy };
       const id = staked && !teams && game.live
         ? await game.live.createStakedRoom(settings, BigInt(Math.round(Number(stake) * 1_000_000)), progress)
         : await game.createRoom(settings, progress);
+      if (readers && botsOn && model.data && game.live) {
+        progress("Letting the bots use the model");
+        // The room already exists, so a refusal is reported there instead of losing it.
+        await game.live.allowModelBots(id).catch(() => modelFailed.add(id));
+      }
       location.hash = roomLink(id, encodeFilters(filters), inviteSecret);
     });
   };
@@ -63,6 +75,8 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
         <input type="number" min={45} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
       </label>
       <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
+      {botsOn && model.data && <label className="check"><input type="checkbox" checked={readers} onChange={(e) => setReaders(e.target.checked)} />{MODEL_CONSENT}</label>}
+      {canLossy && <label className="check"><input type="checkbox" checked={lossy} onChange={(e) => setLossy(e.target.checked)} />Lossy Fax (experimental): drawings arrive blurred</label>}
       <Locked feature="drawingProof" title="Proven drawings">Reject malformed pages with a zero-knowledge proof.</Locked>
       <label className="check"><input type="checkbox" checked={closed} disabled={!!community} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
       <Locked feature="community" title="Community code" open={

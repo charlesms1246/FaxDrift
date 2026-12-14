@@ -3,6 +3,7 @@ import type { Turn } from "../game/types.ts";
 import { wordsFor } from "../game/dictionaries.ts";
 import { DrawingPad } from "../draw/DrawingPad.tsx";
 import { DrawingView } from "../draw/DrawingView.tsx";
+import { LossyView } from "../draw/LossyView.tsx";
 import { Oops, Sheet, useAction, useGame, Wait } from "./shared.tsx";
 
 export function WordCard({ words, ids, onSend }: { words: string[]; ids: number[]; onSend: (ids: number[]) => void }) {
@@ -59,13 +60,14 @@ export function TurnView({ turn, onDone }: { turn: Turn; onDone: () => void }) {
             <p className="received">
               {turn.words.length ? turn.words.map((id) => <mark key={id}>{words[id]}</mark>) : "The page before you is blank. Draw anything."}
             </p>
-            <DrawingPad onSend={(strokes) => send((p) => game.submitDrawing(turn, strokes, p))} />
+            <DrawingPad blurred={turn.lossy} onSend={(strokes) => send((p) => game.submitDrawing(turn, strokes, p))} />
           </>
         )}
         {turn.kind === "read" && !turn.card.length && <p>That page never arrived. The next round starts when the others finish.</p>}
         {turn.kind === "read" && turn.card.length > 0 && (
           <>
-            <DrawingView strokes={turn.strokes} label="The drawing you received" replayable />
+            {turn.code ? <LossyView code={turn.code} label="The drawing you received, blurred by Lossy Fax" />
+              : <DrawingView strokes={turn.strokes} label="The drawing you received" replayable />}
             <WordCard words={words} ids={turn.card} onSend={(ids) => send((p) => game.submitWords(turn, ids, p))} />
           </>
         )}

@@ -27,7 +27,9 @@ export function Events() {
       <Locked feature="oddOneOut" title="Odd One Out" open={<a className="event" href="#/odd"><h3>Odd One Out</h3><p>One drawing, many readers: pick what the others will not.</p></a>}>
         One drawing, many readers.
       </Locked>
-      <Locked feature="lossyFax" title="Lossy Fax">Drawings squeezed through a tiny learned code.</Locked>
+      <Locked feature="lossyFax" title="Lossy Fax" open={<a className="event" href="#/host"><h3>Lossy Fax</h3><p>Experimental: drawings squeezed through a tiny learned code. Switch it on when you host.</p></a>}>
+        Drawings squeezed through a tiny learned code.
+      </Locked>
       <Locked feature="communityPrompts" title="Community prompts" open={<Prompts />}>Vote a prompt into tomorrow's roll.</Locked>
       <Locked feature="seasonPrizes" title="Season prizes">Weekly cUSDT rewards for the top of the board.</Locked>
       <Locked feature="badges" title="Badges">Marks for milestones and ranks.</Locked>
@@ -47,7 +49,7 @@ export function About() {
         <a href="https://github.com/googlecreativelab/quickdraw-dataset" target="_blank" rel="noreferrer">Quick, Draw! dataset</a> by Google,
         licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>. The strokes are rescaled and re-encoded.
       </p>
-      <p><strong>Bots.</strong> If the operator has switched it on, a bot reads a drawing with a hosted vision model (NVIDIA Nemotron through OpenRouter). The drawing and its eight card words are sent there before the roll prints, and a free model provider may keep them. Nothing about you is sent.</p>
+      <p><strong>Bots.</strong> Only if this server has a hosted model and a room's host allows it, bots in that room read drawings with it (NVIDIA Nemotron through OpenRouter). Free join and daily pools never use it. The drawing and its eight card words are sent there before the roll prints, and a free model provider may keep them. Nothing about you is sent.</p>
       <p>{DISCLAIMER}</p>
     </section>
   );

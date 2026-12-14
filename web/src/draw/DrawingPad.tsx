@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { CANVAS, type Point, type Stroke } from "../../../shared/src/strokes.ts";
 import { isEnough } from "./effort.ts";
+import { LossyView } from "./LossyView.tsx";
 import { drawStroke, INKS, paint } from "./render.ts";
+import { lossyCodec } from "../game/lossy.ts";
 
 const MAX_LIVE_STROKES = 255;
 
-export function DrawingPad({ onSend }: { onSend: (strokes: Stroke[]) => void }) {
+export function DrawingPad({ onSend, blurred = false }: { onSend: (strokes: Stroke[]) => void; blurred?: boolean }) {
+  const [preview, setPreview] = useState<bigint[] | null>(null);
   const ref = useRef<HTMLCanvasElement>(null);
   const live = useRef<Stroke | null>(null);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
@@ -17,6 +20,13 @@ export function DrawingPad({ onSend }: { onSend: (strokes: Stroke[]) => void }) 
     const ctx = ref.current?.getContext("2d");
     if (ctx) paint(ctx, strokes);
   }, [strokes]);
+
+  useEffect(() => {
+    if (!blurred || !strokes.length) { setPreview(null); return; }
+    let current = true;
+    void lossyCodec().then((codec) => { if (current) setPreview(codec.encodeDrawing(strokes)); }).catch(() => {});
+    return () => { current = false; };
+  }, [strokes, blurred]);
 
   const at = (e: PointerEvent): Point => {
     const box = ref.current!.getBoundingClientRect();
@@ -61,6 +71,12 @@ export function DrawingPad({ onSend }: { onSend: (strokes: Stroke[]) => void }) 
         <button aria-pressed={erase} onClick={() => setErase((v) => !v)}>Eraser</button>
         <button disabled={!strokes.length} onClick={() => setStrokes((all) => all.slice(0, -1))}>Undo</button>
       </div>
+      {blurred && (
+        <div className="preview">
+          <p>Lossy Fax: your drawing arrives blurred, without colour. Big simple shapes survive best.</p>
+          {preview && <LossyView code={preview} label="Preview of what the reader will receive" />}
+        </div>
+      )}
       <button className="primary" disabled={!isEnough(strokes)} onClick={() => onSend(strokes)}>
         {isEnough(strokes) ? "Send fax" : "Draw a bit more"}
       </button>

@@ -1,5 +1,6 @@
 import { CANVAS } from "../../../shared/src/strokes.ts";
 import { paint, PAPER } from "../draw/render.ts";
+import { paintCode } from "../game/lossy.ts";
 import type { PrintedChain } from "../game/types.ts";
 
 /** Draws a picture of the drift and hands it to the player as a download; nothing is uploaded. */
@@ -18,12 +19,15 @@ export async function shareCard(chain: PrintedChain, prompt: string, ending: str
   };
   line("FAX DRIFT", 50, 36);
   line(prompt, 100);
-  const strokes = chain.drawings.find((d) => d.strokes)?.strokes;
-  if (strokes) {
+  const first = chain.drawings.find((d) => d.strokes || d.code);
+  if (first) {
     const drawing = document.createElement("canvas");
-    drawing.width = drawing.height = CANVAS;
-    paint(drawing.getContext("2d")!, strokes);
-    ctx.drawImage(drawing, 44, 130);
+    if (first.code) await paintCode(drawing, first.code);
+    else {
+      drawing.width = drawing.height = CANVAS;
+      paint(drawing.getContext("2d")!, first.strokes!);
+    }
+    ctx.drawImage(drawing, 44, 130, CANVAS, CANVAS);
   }
   line("ended as", 690, 20);
   line(ending, 730);

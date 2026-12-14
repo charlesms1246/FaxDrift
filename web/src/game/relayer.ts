@@ -43,6 +43,8 @@ export function relayerApi(base: string, fetcher: typeof fetch = (...args) => fe
     link: (id: string) => call(`/v1/link/${encodeURIComponent(id)}`),
     prompts: () => call("/v1/prompts"),
     votePrompt: (body: unknown) => call("/v1/prompts", body),
+    modelRoom: (roomId: string) => call(`/v1/rooms/model/${encodeURIComponent(roomId)}`),
+    allowModelBots: (body: unknown) => call("/v1/rooms/model", body),
     vote: async (body: unknown) => { await call("/v1/votes", body); },
     votes: async (chainId: string) => call(`/v1/votes/${encodeURIComponent(chainId)}`),
     report: async (body: unknown) => { await call("/v1/reports", body); },

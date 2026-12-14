@@ -1,6 +1,6 @@
 import { encodeAbiParameters, getAddress, isAddress, parseEventLogs, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { delegateTypes, packWords, promptTypes } from "../../../shared/src/codec.ts";
+import { delegateTypes, modelBotsTypes, packWords, promptTypes } from "../../../shared/src/codec.ts";
 import { gameAbi, stakedAbi, tokenAbi, usdtAbi } from "./abi.ts";
 import type { ChainDeps, Wallet } from "./chain.ts";
 import { inviteAddress, inviteSignature } from "./invite.ts";
@@ -20,10 +20,10 @@ const HISTORY_BATCH = 25;
 
 export function roomData(settings: RoomSettings): Hex {
   return encodeAbiParameters(
-    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "address" }, { type: "bool" }],
+    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "address" }, { type: "bool" }, { type: "bool" }],
     [
       settings.seats, settings.drawSecs, settings.readSecs, settings.dictHash,
-      inviteAddress(settings.inviteSecret), settings.botsAllowed,
+      inviteAddress(settings.inviteSecret), settings.botsAllowed, !!settings.lossy,
     ],
   );
 }
@@ -254,6 +254,21 @@ export class LiveChain implements Live {
       message: { voter, sessionKey: account.address, day, words: packWords(words) },
     });
     await this.deps.api.votePrompt({ voter, sessionKey: account.address, day, words, sig });
+  }
+
+  async modelBots(roomId: string) {
+    const raw = await this.deps.api.modelRoom(roomId);
+    return { allowed: raw.allowed === true, available: raw.available === true };
+  }
+
+  async allowModelBots(roomId: string) {
+    const player = this.wallet().address;
+    const account = privateKeyToAccount(await this.playKey());
+    const sig = await account.signTypedData({
+      domain: this.domain(), types: modelBotsTypes, primaryType: "ModelBots",
+      message: { player, sessionKey: account.address, roomId: BigInt(roomId) },
+    });
+    await this.deps.api.allowModelBots({ roomId, player, sessionKey: account.address, sig });
   }
 
   async leaderboard(season: "current" | "all"): Promise<Board> {

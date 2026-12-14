@@ -11,6 +11,7 @@ import { gameAbi } from "./abi.ts";
 import { inviteSignature } from "./invite.ts";
 import { retireKey, revokeKey } from "./revoke.ts";
 import { LiveChain, roomData } from "./live.ts";
+import { lossyCodec } from "./lossy.ts";
 import type { RelayerApi } from "./relayer.ts";
 import type {
   Address, Award, Check, Game, PrintedChain, PrintedDrawing, Progress, Room, RoomSettings, Session, Tally, Turn,
@@ -27,7 +28,7 @@ const GALLERY_SCAN = 100;
 
 export type FheInput =
   | { type: "eaddress"; value: Hex }
-  | { type: "euint64" | "euint128"; value: bigint };
+  | { type: "euint64" | "euint128" | "euint256"; value: bigint };
 
 export interface Fhe {
   /** `user` is whoever will send the transaction: the input proof is bound to it. */
@@ -67,7 +68,7 @@ export interface ChainDeps {
 }
 
 interface RoomView {
-  creator: Address; seats: number; joined: number; round: number; deadline: bigint; dictHash: Address;
+  creator: Address; seats: number; joined: number; round: number; deadline: bigint; dictHash: Address; lossy: boolean;
 }
 interface ChainView { roomId: bigint; length: number; printed: boolean; settled: boolean; dictHash: Address }
 interface PageView {
@@ -175,7 +176,7 @@ export class ChainGame implements Game {
       teamScores = [0, 1].map((t) => relay.reduce<number>((sum, v, seat) => sum + (seat % 2 === t ? Number(v) : 0), 0)) as [number, number];
     }
     return {
-      teams, steps, teamScores, id: roomId, creator: view.creator, seats: view.seats, taken: [...taken], mySeat: seat < 0 ? null : seat, round: view.round,
+      teams, steps, teamScores, lossy: view.lossy, id: roomId, creator: view.creator, seats: view.seats, taken: [...taken], mySeat: seat < 0 ? null : seat, round: view.round,
       started, finished, deadline: Number(view.deadline) * 1000,
       dictHash: view.dictHash, chainIds: chains.map(String),
     };
@@ -228,6 +229,7 @@ export class ChainGame implements Game {
 
   async submitDrawing(turn: Turn, strokes: Stroke[], progress: Progress) {
     if (turn.kind !== "draw") throw new Error("This page is not for drawing");
+    if (turn.lossy) return this.submitCode(turn, strokes, progress);
     progress("Sealing the drawing");
     const { key, sealed } = await seal(encodeStrokes(strokes));
     // A blank previous page has no slot mask, so there are no real words to place.
@@ -241,6 +243,22 @@ export class ChainGame implements Game {
     ], relayer ?? me);
     await this.send(MoveKind.SubmitDrawing, id(turn.chainId), turn.step, progress,
       { ...input, sealedDrawing: bytesToHex(sealed) }, relayer);
+  }
+
+  /** A Lossy Fax page: the drawing itself is squeezed into four encrypted words, with nothing sealed. */
+  private async submitCode(turn: Turn & { kind: "draw" }, strokes: Stroke[], progress: Progress) {
+    progress("Squeezing the drawing");
+    const { encodeDrawing } = await lossyCodec();
+    const code = encodeDrawing(strokes);
+    const real = slotsOf(turn.slotMask).length === 3 ? buildReal(turn.slotMask, turn.words) : 0n;
+    const relayer = await this.deps.relayerAddress();
+    const me = this.need().address;
+    const input = await this.deps.fhe.encrypt([
+      { type: "eaddress", value: me },
+      ...code.map((value) => ({ type: "euint256" as const, value })),
+      { type: "euint128", value: real },
+    ], relayer ?? me);
+    await this.send(MoveKind.SubmitCode, id(turn.chainId), turn.step, progress, input, relayer);
   }
 
   async prints(): Promise<PrintedChain[]> {
@@ -467,7 +485,9 @@ export class ChainGame implements Game {
     const cached = this.turns.get(cacheKey);
     if (cached) return { ...cached, deadline };
     const n = BigInt(chainId);
-    const { dictHash } = await this.chainView(n);
+    const view = await this.chainView(n);
+    const { dictHash } = view;
+    const lossy = step > 0 && (await this.isLossy(view));
     const base = { chainId, step, deadline, dictHash };
     let turn: Turn;
     if (step === 0) {
@@ -476,17 +496,33 @@ export class ChainGame implements Game {
     } else if (step % 2 === 1) {
       const [previous, own] = await Promise.all([this.page(n, step - 1), this.page(n, step)]);
       const [words, mask] = await this.decrypt([previous.words, own.slotMask]);
-      turn = { ...base, kind: "draw", words: unpackWords(words!), slotMask: Number(mask) };
+      turn = { ...base, kind: "draw", words: unpackWords(words!), slotMask: Number(mask), lossy };
     } else {
       const previous = await this.page(n, step - 1);
-      const blank = previous.sealedHash === ZERO32;
-      const [card, key] = await this.decrypt([previous.card, blank ? ZERO32 : previous.key]);
-      // A drawing that fails to open is still readable as a blank page, so the chain can move on.
-      const strokes = blank ? [] : await this.drawing(n, step - 1, previous.sealedHash, key!).catch(() => []);
-      turn = { ...base, kind: "read", card: previous.card === ZERO32 ? [] : unpackCard(card!), strokes };
+      const handles = lossy ? await this.codeOf(n, step - 1) : null;
+      if (handles) {
+        const [card, ...code] = await this.decrypt([previous.card, ...handles]);
+        turn = { ...base, kind: "read", card: previous.card === ZERO32 ? [] : unpackCard(card!), strokes: [], code };
+      } else {
+        const blank = previous.sealedHash === ZERO32;
+        const [card, key] = await this.decrypt([previous.card, blank ? ZERO32 : previous.key]);
+        // A drawing that fails to open is still readable as a blank page, so the chain can move on.
+        const strokes = blank ? [] : await this.drawing(n, step - 1, previous.sealedHash, key!).catch(() => []);
+        turn = { ...base, kind: "read", card: previous.card === ZERO32 ? [] : unpackCard(card!), strokes };
+      }
     }
     this.turns.set(cacheKey, turn);
     return turn;
+  }
+
+  private async isLossy({ roomId }: ChainView) {
+    return !!roomId && ((await this.deps.read("room", [roomId])) as RoomView).lossy;
+  }
+
+  /** The code handles of a page, or null if it has none. */
+  private async codeOf(chainId: bigint, step: number) {
+    const handles = (await this.deps.read("codeOf", [chainId, step])) as readonly Hex[];
+    return handles.some((h) => h !== ZERO32) ? [...handles] : null;
   }
 
   /** Private decryption; unset handles read as zero. */
@@ -523,6 +559,7 @@ export class ChainGame implements Game {
     };
 
     const pages = await Promise.all(Array.from({ length: view.length }, (_, s) => this.page(n, s)));
+    const lossy = await this.isLossy(view);
     const first = pages[0]!;
     const drawings: PrintedDrawing[] = [];
     const masks = new Map<number, number>();
@@ -536,12 +573,20 @@ export class ChainGame implements Game {
         strokes = await this.drawing(n, step, page.sealedHash, clear(page.key), chainOnly).catch(() => null);
         sealedOk.set(step, strokes !== null);
       }
+      // Codes are not scored, so they are revealed outside the roll's handle list, one page at a time.
+      const coded = lossy ? await this.codeOf(n, step) : null;
+      let code: bigint[] | undefined;
+      if (coded) {
+        const out = await this.deps.fhe.publicDecrypt(coded);
+        decrypted.push({ handles: coded, encoded: out.encoded, proof: out.proof });
+        code = out.values;
+      }
       const next = pages[step + 1];
       const side = next ? ((await this.deps.read("sideReadings", [n, step + 1])) as PageView[]) : [];
       const readings = [...(next ? [next] : []), ...side]
         .filter((p) => p.submitted && p.words !== ZERO32)
         .map((p) => ({ player: p.author as string, words: unpackWords(clear(p.words)) }));
-      drawings.push({ step, drawer: page.author, card: cardOf(page.card), mask: masks.get(step), strokes, readings });
+      drawings.push({ step, drawer: page.author, card: cardOf(page.card), mask: masks.get(step), strokes, code, readings });
     }
     const chain: PrintedChain = {
       id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "",
