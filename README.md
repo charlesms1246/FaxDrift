@@ -12,7 +12,8 @@ You start with a secret prompt, picked from a card of words. The next player dra
 
 - **Rooms** of 4 to 12 seats, and **team relay** rooms where two teams race the same hidden prompt.
 - **Free join:** a stack of live turns. Swipe to skip, tap to play.
-- **Daily Roll, Time Trial, Streak**, a weekly leaderboard, and staked rooms.
+- **Daily Roll, Time Trial, Streak, Odd One Out** (up to 24 readers of one drawing), a weekly leaderboard, and staked rooms.
+- **Community:** rooms that keep their history under a code, a voted prompt for the next day, awards, and private tips.
 - **Scoring:** *relay* (your words still hit the original prompt) and *rarity* (you picked a word the other readers of the same drawing did not).
 - **No gas, one signature.** You sign once to create a play-only session key. A relayer pays gas and can be revoked at any time.
 
@@ -62,14 +63,17 @@ Covered by tests in `contracts/test`:
 - Forged decryption results at finalize: rejected.
 - Taking a free-join chain twice: never offered again.
 - Stakes that were not actually paid: the seat is not granted.
-- A reward transfer that fails: it cannot block settlement and can be claimed later.
+- Copying an invite out of a transaction: it is signed for one player and is useless to anyone else.
+- A drawer replacing the words they received with their own: the drawing scores nothing.
+- Farming rewards with many accounts: payouts are capped per player and per day, and unpaid rewards stay owed.
+- A short reward treasury: nothing is written off; what was not sent can still be claimed.
 
 ## Deployment (Sepolia)
 
 | Contract | Address |
 |---|---|
-| FaxDrift | [`0x68E8217c8FF9dfd1284CDd06a0AB4321AE735354`](https://sepolia.etherscan.io/address/0x68E8217c8FF9dfd1284CDd06a0AB4321AE735354) |
-| StakedRooms | [`0x26F24e8960De72D02fBad1E8bA3e05b4EDfEeaBA`](https://sepolia.etherscan.io/address/0x26F24e8960De72D02fBad1E8bA3e05b4EDfEeaBA) |
+| FaxDrift | [`0xD54d7A31215E1371Bb81098eC057d336E932ec16`](https://sepolia.etherscan.io/address/0xD54d7A31215E1371Bb81098eC057d336E932ec16) |
+| StakedRooms | [`0x6E640A85795F38f4897499d4DC4e11D10e8b8CF0`](https://sepolia.etherscan.io/address/0x6E640A85795F38f4897499d4DC4e11D10e8b8CF0) |
 
 Sources are verified on Sourcify (exact match), libraries included. Full record: `contracts/deployments/sepolia.json`.
 
@@ -97,6 +101,11 @@ From one 4-seat room on Sepolia (one scripted player, three bots):
 - Rarity needs several readers of one drawing, so it is earned in free join, not in rooms.
 - Free join needs a different player at each step and offers only the oldest open chains.
 - Staked rooms cannot stop players colluding, or one person taking several seats.
+- The daily reward budget is first come, first served: many accounts can use up a day of it.
+- Only the drawer's card is enforced. A drawer can still draw something unrelated.
+- A voted community prompt is public, so it earns no relay points.
+- A bot may send a drawing and its card words to a hosted vision model, if the operator has set one up.
+- The relayer limits how many moves it pays for; a busy day can exhaust its budget.
 - The free hosting quota is per account, so it can be farmed with new accounts.
 - Not audited.
 
