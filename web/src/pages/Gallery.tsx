@@ -110,7 +110,8 @@ export function Verify({ id }: { id: string }) {
   return (
     <section className="sheet">
       <h2>Verify roll {id}</h2>
-      <p>No wallet needed. Card randomness comes from FHE.rand, trusted to the KMS threshold; it is not a VRF.</p>
+      <p>No wallet needed.</p>
+      <p><strong>Cannot be recomputed here:</strong> the random draws themselves (prompt cards, slot positions, decoy words). They come from FHE.rand on-chain and are trusted to the KMS threshold, not a VRF. The checks below test that the revealed values are signed and consistent with the card rules.</p>
       <ul className="checks">
         {data.map((c, i) => <li key={i} data-ok={c.ok}><b>{c.ok ? "PASS" : "FAIL"}</b> {c.label}<small>{c.detail}</small></li>)}
       </ul>

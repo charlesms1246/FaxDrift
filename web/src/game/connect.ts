@@ -3,13 +3,17 @@ import { hardhat, sepolia as fheSepolia } from "@zama-fhe/sdk/chains";
 import { createConfig } from "@zama-fhe/sdk/viem";
 import { web } from "@zama-fhe/sdk/web";
 import {
-  createPublicClient, createWalletClient, custom, getAddress, http, isAddress,
-  type EIP1193Provider, type Hex, type PublicClient, type WalletClient,
+  createPublicClient, createWalletClient, custom, getAddress, http, isAddress, parseEventLogs,
+  type EIP1193Provider, type Hex, type Log, type PublicClient, type WalletClient,
 } from "viem";
 import { foundry, sepolia } from "viem/chains";
 import { gameAbi, kmsAbi } from "./abi.ts";
 import { ChainGame, type ChainDeps, type Fhe, type Wallet } from "./chain.ts";
 import { relayerApi } from "./relayer.ts";
+import { sealedInCalldata } from "./calldata.ts";
+
+const LOG_RANGE = 9_000n;
+const LOG_CHUNKS = 40;
 
 /** Test networks only. */
 const NETWORKS = {
@@ -22,18 +26,45 @@ const toBig = (v: unknown) => {
   throw new Error("Unexpected decrypted value");
 };
 
-/** Reads the relayer's config and wires the chain-backed game. `pinned` overrides what the relayer claims. */
-export async function connectChain(relayerUrl: string, pinned?: string): Promise<ChainGame> {
+export interface ChainOptions {
+  relayerUrl: string;
+  /** Contract address; overrides what the relayer claims and is required to play while it is down. */
+  contract?: string;
+  deployBlock?: bigint;
+  rpcUrl?: string;
+}
+
+export async function connectChain({ relayerUrl, contract: pinned, deployBlock = 0n, rpcUrl: ownRpc }: ChainOptions): Promise<ChainGame> {
   const api = relayerApi(relayerUrl);
-  const config = await api.config();
+  // With the relayer down, a pinned contract on Sepolia is enough to read and to play from the wallet.
+  const config = (await api.config().catch(() => ({ chainId: sepolia.id, contract: pinned }))) as Record<string, string>;
   const network = NETWORKS[Number(config.chainId) as keyof typeof NETWORKS];
-  const { contract: claimed, relayer, rpcUrl } = config as Record<string, string>;
-  if (!network || !claimed || !isAddress(claimed) || !relayer || !isAddress(relayer) || !/^https?:\/\//.test(rpcUrl ?? "")) {
+  const claimed = config.contract;
+  const rpcUrl = ownRpc || config.rpcUrl || network?.viem.rpcUrls.default.http[0];
+  if (!network || !claimed || !isAddress(claimed) || !/^https?:\/\//.test(rpcUrl ?? "")) {
     throw new Error("The relayer configuration is not usable");
   }
   if (pinned && getAddress(pinned) !== getAddress(claimed)) throw new Error("The relayer points at an unexpected contract");
   const contract = getAddress(claimed);
   const publicClient = createPublicClient({ chain: network.viem, transport: http(rpcUrl) }) as PublicClient;
+
+  const relayerAddress = async () => {
+    const now = await api.config().catch(() => null);
+    return typeof now?.relayer === "string" && isAddress(now.relayer) ? getAddress(now.relayer) : null;
+  };
+
+  /** Public RPCs limit log ranges, so walk back from the head until `pick` finds something. */
+  async function searchBack<T>(pick: (logs: Log[]) => T | null): Promise<T | null> {
+    let to = await publicClient.getBlockNumber();
+    for (let i = 0; i < LOG_CHUNKS && to >= deployBlock; i++) {
+      const from = to - deployBlock > LOG_RANGE ? to - LOG_RANGE : deployBlock;
+      const found = pick(await publicClient.getLogs({ address: contract, fromBlock: from, toBlock: to }));
+      if (found !== null) return found;
+      if (from === deployBlock) break;
+      to = from - 1n;
+    }
+    return null;
+  }
 
   const sdkFor = (walletClient: WalletClient, ethereum?: EIP1193Provider) => {
     const options = {
@@ -46,8 +77,8 @@ export async function connectChain(relayerUrl: string, pinned?: string): Promise
   let sdk = sdkFor(createWalletClient({ chain: network.viem, transport: http(rpcUrl) }));
 
   const fhe: Fhe = {
-    async encrypt(values) {
-      const out = await sdk.encrypt({ values, contractAddress: contract, userAddress: getAddress(relayer) });
+    async encrypt(values, user) {
+      const out = await sdk.encrypt({ values, contractAddress: contract, userAddress: user });
       return { handles: [...out.encryptedValues] as Hex[], inputProof: out.inputProof };
     },
     async userDecrypt(handles) {
@@ -77,6 +108,12 @@ export async function connectChain(relayerUrl: string, pinned?: string): Promise
         const hash = await client.writeContract({ address: contract, abi: gameAbi, functionName: "advance", args: [roomId] });
         await publicClient.waitForTransactionReceipt({ hash });
       },
+      applyMove: async (move) => {
+        const hash = await client.writeContract({ address: contract, abi: gameAbi, functionName: "applyMove", args: [move] });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash });
+        if (receipt.status !== "success") throw new Error("The transaction failed");
+        return receipt.logs;
+      },
     };
   };
 
@@ -87,6 +124,22 @@ export async function connectChain(relayerUrl: string, pinned?: string): Promise
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("The transaction failed");
       return receipt.logs;
+    },
+    relayerAddress,
+    emittedPoints: (chainId) => searchBack((logs) => {
+      const events = parseEventLogs({ abi: gameAbi, logs, eventName: ["ChainScored", "Points"] })
+        .filter((e) => e.args.chainId === chainId);
+      if (!events.some((e) => e.eventName === "ChainScored")) return null;
+      return events.flatMap((e) => (e.eventName === "Points"
+        ? [{ player: e.args.player as string, relay: e.args.relay, rarity: e.args.rarity }] : []));
+    }),
+    sealedFromChain: async (chainId, step, sealedHash) => {
+      const hash = await searchBack((logs) =>
+        parseEventLogs({ abi: gameAbi, logs, eventName: "PageSubmitted" })
+          .find((e) => e.args.chainId === chainId && e.args.step === step)?.transactionHash ?? null);
+      if (!hash) throw new Error("The drawing's transaction was not found");
+      const { input } = await publicClient.getTransaction({ hash });
+      return sealedInCalldata(input, sealedHash);
     },
     verifyKms: async (handles, encoded, proof) => {
       try {

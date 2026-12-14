@@ -33,8 +33,12 @@ async function world() {
     page({ submitted: true, words: h(6) }),
   ];
   const sent: Move[] = [];
+  const direct: Move[] = [];
   const encrypted: FheInput[][] = [];
-  const state = { blob, settled: true, chainStep: 1 };
+  const state = {
+    blob, onChain: blob, settled: true, chainStep: 1, relayer: "0x2222222222222222222222222222222222222222" as Hex | null, user: "" as string, handles: [h(1), h(2), h(3), h(4), h(5), h(6)],
+    points: [{ player: owner.address as string, relay: 2, rarity: 0 }],
+  };
   const storage = new Map<string, string>();
   const api = {
     delegate: async () => h(99), revoke: async () => h(99), move: async (m: Move) => String(sent.push(m)),
@@ -44,15 +48,16 @@ async function world() {
     chainId: 31337, contract, api, pollMs: 0,
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
     fhe: {
-      encrypt: async (values) => { encrypted.push(values); return { handles: values.map((_, i) => h(200 + i)), inputProof: "0x12" }; },
+      encrypt: async (values, user) => { encrypted.push(values); state.user = user; return { handles: values.map((_, i) => h(200 + i)), inputProof: "0x12" }; },
       userDecrypt: async (handles) => handles.map((x) => clear[x]!),
       publicDecrypt: async (handles) => ({ values: handles.map((x) => clear[x]!), encoded: "0x", proof: "0x" }),
     },
     read: async (fn, args = []) => {
       if (fn === "delegationExpiry") return 0n;
+      if (fn === "holdOf") return { chainId: 0n, step: 0, expiry: 0 };
       if (fn === "chain") return { length: 3, printed: true, settled: state.settled, dictHash: h(7) };
       if (fn === "page") return pages[Number(args[1])];
-      if (fn === "handlesOf") return [h(1), h(2), h(3), h(4), h(5), h(6)];
+      if (fn === "handlesOf") return state.handles;
       if (fn === "sideReadings") return [];
       throw new Error(`unexpected ${fn}`);
     },
@@ -62,13 +67,17 @@ async function world() {
       data: encodeAbiParameters([{ type: "uint8" }, { type: "uint64" }], [state.chainStep, BigInt(Math.floor(Date.now() / 1000) + 600)]),
     } as unknown as Log],
     verifyKms: async () => true,
+    emittedPoints: async () => state.points,
+    relayerAddress: async () => state.relayer,
+    sealedFromChain: async () => state.onChain,
     connectWallet: async () => ({
       address: owner.address, signTypedData: (d) => owner.signTypedData(d as never), advance: async () => {},
+      applyMove: async (m) => { direct.push(m); return []; },
     }),
   };
   const game = new ChainGame(deps);
   await game.connect(quiet);
-  return { game, sent, encrypted, state, strokes, pages, storage };
+  return { game, direct, sent, encrypted, state, strokes, pages, storage };
 }
 
 describe("chain game", () => {
@@ -103,10 +112,46 @@ describe("chain game", () => {
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
 
+  it("flags scores that differ from the Points events", async () => {
+    const { game, state } = await world();
+    state.points = [{ player: owner.address, relay: 9, rarity: 0 }];
+    const failed = (await game.verify("1")).filter((c) => !c.ok);
+    expect(failed.map((c) => c.label)).toEqual(["Scores recomputed here match the Points events"]);
+  });
+
+  it("copes with a card and mask that were never revealed", async () => {
+    const { game, state, pages } = await world();
+    pages[2] = page();
+    state.handles = [h(1), h(2), h(5)];
+    const roll = await game.print("1");
+    expect(roll.drawings[0]).toMatchObject({ card: [], readings: [] });
+    expect(roll.drawings[0]!.strokes).not.toBeNull();
+  });
+
   it("refuses drawing bytes that do not match the chain", async () => {
     const { game, state } = await world();
-    state.blob = `${state.blob.slice(0, -2)}${state.blob.endsWith("00") ? "01" : "00"}` as Hex;
+    const bad = `${state.blob.slice(0, -2)}${state.blob.endsWith("00") ? "01" : "00"}` as Hex;
+    state.blob = bad;
+    state.onChain = bad;
     expect((await game.print("1")).drawings[0]!.strokes).toBeNull();
     expect((await game.verify("1")).some((c) => !c.ok)).toBe(true);
+  });
+
+  it("falls back to the chain when the relayer's copy is wrong, and verifies from the chain", async () => {
+    const { game, state } = await world();
+    state.blob = "0x00";
+    expect((await game.print("1")).drawings[0]!.strokes).not.toBeNull();
+    expect((await game.verify("1")).every((c) => c.ok)).toBe(true);
+  });
+
+  it("sends from the player's own wallet when the relayer is down", async () => {
+    const { game, state, sent, direct, strokes } = await world();
+    const turn = await game.takeTurn("0", quiet);
+    state.relayer = null;
+    await game.submitDrawing(turn, strokes, quiet);
+    expect(state.user).toBe(owner.address);
+    expect(direct).toHaveLength(1);
+    expect(direct[0]).toMatchObject({ player: owner.address, sessionKey: owner.address, sig: "0x" });
+    expect(sent).toHaveLength(1);
   });
 });

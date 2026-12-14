@@ -13,7 +13,8 @@ const practice = !relayer || new URLSearchParams(location.search).has("practice"
 async function load(): Promise<Game> {
   if (practice) return new FakeGame();
   const { connectChain } = await import("./game/connect.ts");
-  return connectChain(relayer!, import.meta.env.VITE_CONTRACT);
+  const { VITE_CONTRACT: contract, VITE_DEPLOY_BLOCK: block, VITE_RPC_URL: rpcUrl } = import.meta.env;
+  return connectChain({ relayerUrl: relayer!, contract, rpcUrl, deployBlock: BigInt(block || 0) });
 }
 
 load().then(

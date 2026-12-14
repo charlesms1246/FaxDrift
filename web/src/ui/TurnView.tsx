@@ -62,7 +62,8 @@ export function TurnView({ turn, onDone }: { turn: Turn; onDone: () => void }) {
             <DrawingPad onSend={(strokes) => send((p) => game.submitDrawing(turn, strokes, p))} />
           </>
         )}
-        {turn.kind === "read" && (
+        {turn.kind === "read" && !turn.card.length && <p>That page never arrived. The next round starts when the others finish.</p>}
+        {turn.kind === "read" && turn.card.length > 0 && (
           <>
             <DrawingView strokes={turn.strokes} label="The drawing you received" replayable />
             <WordCard words={words} ids={turn.card} onSend={(ids) => send((p) => game.submitWords(turn, ids, p))} />

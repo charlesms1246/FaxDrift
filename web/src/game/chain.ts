@@ -5,6 +5,7 @@ import {
   revokeTypes, unpackCard, unpackWords, voteTypes, type Move,
 } from "../../../shared/src/codec.ts";
 import { open, seal } from "../../../shared/src/seal.ts";
+import { scoreChain, type Points } from "../../../shared/src/score.ts";
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../../shared/src/strokes.ts";
 import { gameAbi } from "./abi.ts";
 import type { RelayerApi } from "./relayer.ts";
@@ -26,7 +27,8 @@ export type FheInput =
   | { type: "euint64" | "euint128"; value: bigint };
 
 export interface Fhe {
-  encrypt(values: FheInput[]): Promise<{ handles: Hex[]; inputProof: Hex }>;
+  /** `user` is whoever will send the transaction: the input proof is bound to it. */
+  encrypt(values: FheInput[], user: Address): Promise<{ handles: Hex[]; inputProof: Hex }>;
   userDecrypt(handles: Hex[]): Promise<bigint[]>;
   publicDecrypt(handles: Hex[]): Promise<{ values: bigint[]; encoded: Hex; proof: Hex }>;
 }
@@ -35,6 +37,8 @@ export interface Wallet {
   address: Address;
   signTypedData(data: Record<string, unknown>): Promise<Hex>;
   advance(roomId: bigint): Promise<void>;
+  /** Send one move from the player's own wallet, paying gas; used when the relayer is unreachable. */
+  applyMove(move: Move): Promise<Log[]>;
 }
 
 export interface ChainDeps {
@@ -46,6 +50,12 @@ export interface ChainDeps {
   receiptLogs(hash: Hex): Promise<Log[]>;
   verifyKms(handles: Hex[], encoded: Hex, proof: Hex): Promise<boolean>;
   connectWallet(): Promise<Wallet>;
+  /** The address that will relay moves, or null while the relayer cannot be reached. */
+  relayerAddress(): Promise<Address | null>;
+  /** The sealed bytes of a page as they were posted in its transaction. */
+  sealedFromChain(chainId: bigint, step: number, sealedHash: Hex): Promise<Hex>;
+  /** Points the contract emitted when it settled a roll, or null if that event was not found. */
+  emittedPoints(chainId: bigint): Promise<({ player: string } & Points)[] | null>;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   pollMs?: number;
 }
@@ -58,7 +68,6 @@ interface PageView {
   author: Address; submitted: boolean; sealedHash: Hex; words: Hex; key: Hex; card: Hex; slotMask: Hex;
 }
 interface StoredSession { key: Hex; expiry: number }
-interface Hold { chainId: string; step: number }
 
 const slotsOf = (mask: number) => [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => (mask >> i) & 1);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -88,7 +97,8 @@ export class ChainGame implements Game {
     this.turns.clear();
     this.wallet = wallet;
     try {
-      await this.ensureSession(progress);
+      // With the relayer down there is nothing to delegate to: moves then go from the wallet itself.
+      if (await this.deps.relayerAddress()) await this.ensureSession(progress);
     } catch (e) {
       this.wallet = null;
       throw e;
@@ -168,38 +178,32 @@ export class ChainGame implements Game {
 
   async takeTurn(poolId: string, progress: Progress): Promise<Turn> {
     const me = this.need().address;
-    const held = this.stored<Hold>("hold");
-    if (held) {
-      const expiry = Number(await this.deps.read("holdExpiry", [BigInt(held.chainId), held.step, me]));
-      if (expiry * 1000 > Date.now()) return this.turn(held.chainId, held.step, expiry * 1000);
-      this.deps.storage.removeItem(this.key("hold"));
-    }
+    const held = (await this.deps.read("holdOf", [me])) as { chainId: bigint; step: number; expiry: number };
+    if (held.expiry * 1000 > Date.now()) return this.turn(held.chainId.toString(), held.step, held.expiry * 1000);
     const logs = await this.send(MoveKind.TakeTurn, id(poolId), 0, progress);
     const taken = parseEventLogs({ abi: gameAbi, eventName: "TurnTaken", logs })
       .filter((l) => same(l.address, this.deps.contract) && same(l.args.player, me))
       .at(-1);
     if (!taken) throw new Error("No page was handed out. Try again");
-    const hold: Hold = { chainId: taken.args.chainId.toString(), step: taken.args.step };
-    this.deps.storage.setItem(this.key("hold"), JSON.stringify(hold));
     progress("Decrypting your page");
-    return this.turn(hold.chainId, hold.step, Number(taken.args.expiry) * 1000);
+    return this.turn(taken.args.chainId.toString(), taken.args.step, Number(taken.args.expiry) * 1000);
   }
 
   async skipTurn(turn: Turn, progress: Progress) {
     await this.send(MoveKind.SkipTurn, id(turn.chainId), turn.step, progress);
-    this.deps.storage.removeItem(this.key("hold"));
   }
 
   async submitWords(turn: Turn, ids: number[], progress: Progress) {
     if (ids.length < 1) throw new Error("Pick 1 to 3 words");
     const words = packWords(ids);
     progress("Encrypting your picks");
+    const relayer = await this.deps.relayerAddress();
+    const me = this.need().address;
     const input = await this.deps.fhe.encrypt([
-      { type: "eaddress", value: this.need().address },
+      { type: "eaddress", value: me },
       { type: "euint64", value: words },
-    ]);
-    await this.send(MoveKind.SubmitWords, id(turn.chainId), turn.step, progress, input);
-    this.deps.storage.removeItem(this.key("hold"));
+    ], relayer ?? me);
+    await this.send(MoveKind.SubmitWords, id(turn.chainId), turn.step, progress, input, relayer);
   }
 
   async submitDrawing(turn: Turn, strokes: Stroke[], progress: Progress) {
@@ -208,14 +212,15 @@ export class ChainGame implements Game {
     const { key, sealed } = await seal(encodeStrokes(strokes));
     // A blank previous page has no slot mask, so there are no real words to place.
     const real = slotsOf(turn.slotMask).length === 3 ? buildReal(turn.slotMask, turn.words) : 0n;
+    const relayer = await this.deps.relayerAddress();
+    const me = this.need().address;
     const input = await this.deps.fhe.encrypt([
-      { type: "eaddress", value: this.need().address },
+      { type: "eaddress", value: me },
       { type: "euint128", value: key },
       { type: "euint128", value: real },
-    ]);
+    ], relayer ?? me);
     await this.send(MoveKind.SubmitDrawing, id(turn.chainId), turn.step, progress,
-      { ...input, sealedDrawing: bytesToHex(sealed) });
-    this.deps.storage.removeItem(this.key("hold"));
+      { ...input, sealedDrawing: bytesToHex(sealed) }, relayer);
   }
 
   async prints(): Promise<PrintedChain[]> {
@@ -237,35 +242,55 @@ export class ChainGame implements Game {
   }
 
   async verify(chainId: string): Promise<Check[]> {
-    const { chain, decrypted, masks, settled, sealedOk } = await this.reveal(chainId);
+    const { chain, decrypted, masks, settled, sealedOk } = await this.reveal(chainId, true);
     const checks: Check[] = [];
-    let signed = decrypted.length > 0;
+    const add = (label: string, ok: boolean, detail: string) => checks.push({ label, ok, detail });
+
+    let signed = true;
     for (const d of decrypted) signed &&= await this.deps.verifyKms(d.handles, d.encoded, d.proof);
-    checks.push({
-      label: "KMS signatures over the revealed values", ok: signed,
-      detail: `${decrypted.reduce((n, d) => n + d.handles.length, 0)} on-chain handles of this roll`,
-    });
+    add("KMS signatures over the revealed values", signed,
+      `${decrypted.reduce((n, d) => n + d.handles.length, 0)} on-chain handles of this roll`);
     for (const [step, ok] of sealedOk) {
-      checks.push({ label: `Drawing on page ${step + 1} matches its on-chain hash and opens`, ok, detail: "keccak256 of the sealed bytes, then AES-128-CTR with the revealed key" });
+      add(`Drawing on page ${step + 1} matches its on-chain hash and opens`, ok, "bytes read from the transaction calldata, keccak256 checked, AES-128-CTR with the revealed key");
     }
+
     const onCard = (words: number[], card: number[]) => words.every((w) => card.includes(w));
-    checks.push({ label: "Prompt words come from the dealt card", ok: onCard(chain.promptWords, chain.promptCard), detail: chain.promptWords.join(", ") || "blank" });
+    if (chain.promptCard.length) {
+      add("Prompt words come from the dealt card", onCard(chain.promptWords, chain.promptCard), chain.promptWords.join(", ") || "blank");
+    }
     let previous = chain.promptWords;
     for (const d of chain.drawings) {
-      const slots = slotsOf(masks.get(d.step) ?? 0);
-      if (previous.length) {
-        checks.push({
-          label: `Received words sit at the random slots of the card on page ${d.step + 1}`,
-          ok: slots.length === 3 && previous.every((w, i) => d.card[slots[i]!] === w),
-          detail: `slots ${slots.join(", ")}`,
-        });
+      const mask = masks.get(d.step);
+      if (d.card.length && mask !== undefined && previous.length) {
+        const slots = slotsOf(mask);
+        add(`Received words sit at the random slots of the card on page ${d.step + 1}`,
+          slots.length === 3 && previous.every((w, i) => d.card[slots[i]!] === w), `slots ${slots.join(", ")}`);
+        // Near decoys sit k slots above a real word, in its block of 16, with the lowest bit flipped.
+        const shifts = [1, 2, 3, 4, 5, 6, 7].filter((k) => slots.every((from) => {
+          const to = (from + k) % 8;
+          return slots.includes(to) || (d.card[to]! >> 4 === d.card[from]! >> 4 && (d.card[to]! & 1) !== (d.card[from]! & 1));
+        }));
+        if (shifts.length) add(`Near decoys on page ${d.step + 1} share a word block with a real word`, true, `shift of ${shifts.join(" or ")} slots`);
+        else add(`Near decoys on page ${d.step + 1}`, slots.length === 3, "none found: the random shift can be zero (1 chance in 8), which deals none");
       }
-      for (const [i, r] of d.readings.entries()) {
-        checks.push({ label: `Reading ${i + 1} of page ${d.step + 1} picks from its card`, ok: onCard(r.words, d.card), detail: r.words.join(", ") });
+      if (d.card.length) {
+        for (const [i, r] of d.readings.entries()) {
+          add(`Reading ${i + 1} of page ${d.step + 1} picks from its card`, onCard(r.words, d.card), r.words.join(", ") || "blank");
+        }
       }
       previous = d.readings[0]?.words ?? [];
     }
-    checks.push({ label: "Scored on-chain", ok: settled, detail: settled ? "finalize accepted these values" : "waiting for finalize" });
+
+    if (!settled) {
+      add("Scored on-chain", false, "waiting for finalize");
+      return checks;
+    }
+    const table = (rows: ({ player: string } & Points)[]) =>
+      rows.filter((r) => r.relay || r.rarity).map((r) => `${r.player.toLowerCase()} relay ${r.relay} rarity ${r.rarity}`).sort().join("; ");
+    const emitted = await this.deps.emittedPoints(id(chainId));
+    const mine = table([...scoreChain(chain)].map(([player, p]) => ({ player, ...p })));
+    add("Scores recomputed here match the Points events", emitted !== null && table(emitted) === mine,
+      emitted === null ? "the settlement event was not found on this RPC" : mine || "nobody scored");
     return checks;
   }
 
@@ -304,10 +329,10 @@ export class ChainGame implements Game {
     return this.wallet;
   }
   private domain() { return eip712Domain(this.deps.chainId, this.deps.contract); }
-  private key(name: "session" | "hold") {
+  private key(name: "session") {
     return `faxdrift:${name}:${this.deps.chainId}:${this.deps.contract}:${this.wallet?.address}`;
   }
-  private stored<T>(name: "session" | "hold"): T | null {
+  private stored<T>(name: "session"): T | null {
     try {
       const text = this.deps.storage.getItem(this.key(name));
       return text ? (JSON.parse(text) as T) : null;
@@ -352,15 +377,21 @@ export class ChainGame implements Game {
   private async send(
     kind: number, target: bigint, step: number, progress: Progress,
     body: Partial<Pick<Move, "data" | "handles" | "inputProof" | "sealedDrawing">> = {},
+    relayer?: Address | null,
   ): Promise<Log[]> {
     const wallet = this.need();
-    const account = privateKeyToAccount((await this.ensureSession(progress)).key);
+    const via = relayer === undefined ? await this.deps.relayerAddress() : relayer;
+    const account = via ? privateKeyToAccount((await this.ensureSession(progress)).key) : null;
     const unsigned: Omit<Move, "sig"> = {
-      player: wallet.address, sessionKey: account.address,
+      player: wallet.address, sessionKey: account?.address ?? wallet.address,
       nonce: crypto.getRandomValues(new BigUint64Array(1))[0]!,
       deadline: BigInt(Math.floor(Date.now() / 1000) + MOVE_SECS),
       kind, target, step, data: "0x", handles: [], inputProof: "0x", sealedDrawing: "0x", ...body,
     };
+    if (!account) {
+      progress("The relayer is down: sending from your wallet, you pay the gas");
+      return wallet.applyMove({ ...unsigned, sig: "0x" });
+    }
     const sig = await account.signTypedData({
       domain: this.domain(), types: moveTypes, primaryType: "Move", message: moveMessage(unsigned),
     });
@@ -384,9 +415,14 @@ export class ChainGame implements Game {
   }
 
   /** Fetches a sealed drawing, refusing bytes that do not match the chain. */
-  private async drawing(sealedHash: Hex, key: bigint): Promise<Stroke[]> {
-    const sealed = await this.deps.api.blob(sealedHash);
-    if (!same(keccak256(sealed), sealedHash)) throw new Error("The drawing does not match the chain");
+  private async drawing(chainId: bigint, step: number, sealedHash: Hex, key: bigint, chainOnly = false): Promise<Stroke[]> {
+    const checked = (sealed: Hex) => {
+      if (!same(keccak256(sealed), sealedHash)) throw new Error("The drawing does not match the chain");
+      return sealed;
+    };
+    const fromChain = async () => checked(await this.deps.sealedFromChain(chainId, step, sealedHash));
+    // The relayer's copy is a shortcut; the transaction calldata is the source of truth.
+    const sealed = chainOnly ? await fromChain() : await this.deps.api.blob(sealedHash).then(checked).catch(fromChain);
     return decodeStrokes(await open(key, hexToBytes(sealed)));
   }
 
@@ -410,8 +446,8 @@ export class ChainGame implements Game {
       const blank = previous.sealedHash === ZERO32;
       const [card, key] = await this.decrypt([previous.card, blank ? ZERO32 : previous.key]);
       // A drawing that fails to open is still readable as a blank page, so the chain can move on.
-      const strokes = blank ? [] : await this.drawing(previous.sealedHash, key!).catch(() => []);
-      turn = { ...base, kind: "read", card: unpackCard(card!), strokes };
+      const strokes = blank ? [] : await this.drawing(n, step - 1, previous.sealedHash, key!).catch(() => []);
+      turn = { ...base, kind: "read", card: previous.card === ZERO32 ? [] : unpackCard(card!), strokes };
     }
     this.turns.set(cacheKey, turn);
     return turn;
@@ -424,7 +460,7 @@ export class ChainGame implements Game {
     return handles.map((h) => (h === ZERO32 ? 0n : values[set.indexOf(h)]!));
   }
 
-  private async reveal(chainId: string) {
+  private async reveal(chainId: string, chainOnly = false) {
     const n = id(chainId);
     const view = await this.chainView(n);
     if (!view.printed) throw new Error("This roll has not printed yet");
@@ -438,11 +474,16 @@ export class ChainGame implements Game {
       decrypted.push({ handles: chunk, encoded: out.encoded, proof: out.proof });
     }
     // Only values that belong to this roll's signed handle list are shown.
+    const find = (h: Hex) => (h === ZERO32 ? undefined : values.get(h.toLowerCase()));
     const clear = (h: Hex) => {
-      if (h === ZERO32) return 0n;
-      const v = values.get(h.toLowerCase());
+      const v = h === ZERO32 ? 0n : find(h);
       if (v === undefined) throw new Error("The roll is missing a revealed value");
       return v;
+    };
+    // Cards nobody read, and masks of pages that never arrived, are not revealed.
+    const cardOf = (h: Hex) => {
+      const v = find(h);
+      return v === undefined ? [] : unpackCard(v);
     };
 
     const pages = await Promise.all(Array.from({ length: view.length }, (_, s) => this.page(n, s)));
@@ -452,10 +493,11 @@ export class ChainGame implements Game {
     const sealedOk = new Map<number, boolean>();
     for (let step = 1; step < pages.length; step += 2) {
       const page = pages[step]!;
-      masks.set(step, Number(clear(page.slotMask)));
+      const mask = find(page.slotMask);
+      if (mask !== undefined) masks.set(step, Number(mask));
       let strokes: Stroke[] | null = null;
       if (page.sealedHash !== ZERO32) {
-        strokes = await this.drawing(page.sealedHash, clear(page.key)).catch(() => null);
+        strokes = await this.drawing(n, step, page.sealedHash, clear(page.key), chainOnly).catch(() => null);
         sealedOk.set(step, strokes !== null);
       }
       const next = pages[step + 1];
@@ -463,11 +505,11 @@ export class ChainGame implements Game {
       const readings = [...(next ? [next] : []), ...side]
         .filter((p) => p.submitted && p.words !== ZERO32)
         .map((p) => ({ player: p.author as string, words: unpackWords(clear(p.words)) }));
-      drawings.push({ step, drawer: page.author, card: unpackCard(clear(page.card)), strokes, readings });
+      drawings.push({ step, drawer: page.author, card: cardOf(page.card), strokes, readings });
     }
     const chain: PrintedChain = {
-      id: chainId, dictHash: view.dictHash, starter: first.author,
-      promptCard: unpackCard(clear(first.card)), promptWords: unpackWords(clear(first.words)), drawings,
+      id: chainId, dictHash: view.dictHash, starter: first.submitted ? first.author : "",
+      promptCard: cardOf(first.card), promptWords: unpackWords(clear(first.words)), drawings,
     };
     return { chain, decrypted, masks, settled: view.settled, sealedOk };
   }
