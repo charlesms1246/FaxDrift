@@ -10,6 +10,7 @@ import { createFhe } from "./fhe.ts";
 import { Keeper } from "./keeper.ts";
 import { createRelayerServer } from "./http.ts";
 import { Links } from "./links.ts";
+import { paymentLogs, Payments, stakedAbi, type Table } from "./payments.ts";
 import { Budget } from "./limits.ts";
 import { Relayer } from "./relayer.ts";
 import { Indexer, Stats } from "./stats.ts";
@@ -49,21 +50,41 @@ const tickMs = Number(env("TICK_MS", "5000"));
 if (process.env.KEEPER_PRIVATE_KEY) {
   const keeperAccount = privateKeyToAccount(envKey("KEEPER_PRIVATE_KEY"), { nonceManager });
   const keeperWallet = createWalletClient({ chain, transport: http(rpcUrl), account: keeperAccount });
-  const keeper = new Keeper({
-    game,
-    publicDecrypt: (handles) => fheFor(keeperWallet).publicDecrypt(handles),
-    write: async (functionName, args) => {
-      const call = { address: contract, abi: gameAbi, functionName, args, account: keeperAccount } as never;
+  const keeperFhe = fheFor(keeperWallet);
+  const send = async (call: object, label: string) => {
       const gas = await publicClient.estimateContractGas(call);
       const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
       if (!budget.allows(gas * maxFeePerGas)) throw new Error("daily gas budget reached");
-      const hash = await keeperWallet.writeContract({ ...(call as object), gas, chain } as never);
+      const hash = await keeperWallet.writeContract({ ...(call), gas, chain } as never);
       const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
       budget.record(receipt.gasUsed * receipt.effectiveGasPrice);
-      if (receipt.status !== "success") throw new Error(`${functionName} reverted`);
-    },
+      if (receipt.status !== "success") throw new Error(`${label} reverted`);
+  };
+  const keeper = new Keeper({
+    game,
+    publicDecrypt: (handles) => keeperFhe.publicDecrypt(handles),
+    write: (functionName, args) => send({ address: contract, abi: gameAbi, functionName, args, account: keeperAccount }, functionName),
   });
   setInterval(() => void keeper.tick(), tickMs);
+
+  if (process.env.STAKED_ROOMS && process.env.DEPLOY_BLOCK !== undefined) {
+    const staked = envAddress("STAKED_ROOMS");
+    const read = (functionName: string, args: readonly unknown[]) =>
+      publicClient.readContract({ address: staked, abi: stakedAbi, functionName, args } as never) as Promise<unknown>;
+    const payments = new Payments({
+      logs: paymentLogs(publicClient, [contract, staked], BigInt(env("DEPLOY_BLOCK")), local ? 0n : 2n),
+      table: async (roomId) => {
+        const [status, seats, seated, createdAt, filledAt] = (await read("tables", [roomId])) as number[];
+        return { status, seats, seated, createdAt, filledAt } as Table;
+      },
+      owed: (roomId, player) => read("owed", [roomId, player]) as Promise<bigint>,
+      seatsOf: (roomId) => game.seatsOf(roomId),
+      publicDecrypt: (handles) => keeperFhe.publicDecrypt(handles),
+      write: (target, functionName, args) =>
+        send({ address: target === "game" ? contract : staked, abi: stakedAbi, functionName, args, account: keeperAccount }, functionName),
+    });
+    setInterval(() => void payments.tick(), tickMs);
+  }
   console.log(`keeper ${keeperAccount.address} running`);
 }
 
