@@ -18,8 +18,8 @@ library PrintLib {
         uint256 count;
         uint8[12] card; // prompt card at step 0, drawing card at odd steps
         uint8[12] mask; // slot mask of a drawing
-        uint8[3][12] words;
-        address[3][12] reader;
+        uint8[FAN_READERS][12] words;
+        address[FAN_READERS][12] reader;
     }
 
     struct Tally {
@@ -158,6 +158,8 @@ library PrintLib {
         uint256[] memory prompt = l.words[0][0] == 0
             ? new uint256[](0)
             : _picks(_value(clear, l.words[0][0]), _value(clear, l.card[0]), 0);
+        // a community prompt was voted on in the open, so hitting it earns no relay points
+        if (st.chains[chainId].roomId == 0 && l.reader[0][0] == address(this)) prompt = new uint256[](0);
         uint256 length = st.chains[chainId].length;
         for (uint256 s = 2; s < length; s += 2) {
             // zero card: the drawing was blank, so nothing on this page can count
@@ -166,9 +168,9 @@ library PrintLib {
             (bool honest, uint256 free) = _checkDrawer(l, clear, s, card);
             if (!honest) continue;
             address drawer = st.pages[chainId][s - 1].author;
-            uint256[][] memory picks = new uint256[][](MAX_READERS);
+            uint256[][] memory picks = new uint256[][](FAN_READERS);
             uint256 readers;
-            for (; readers < MAX_READERS && l.words[s][readers] != 0; ++readers) {
+            for (; readers < FAN_READERS && l.words[s][readers] != 0; ++readers) {
                 picks[readers] = _picks(_value(clear, l.words[s][readers]), card, free);
             }
             for (uint256 r = 0; r < readers; ++r) {

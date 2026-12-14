@@ -22,6 +22,16 @@ library PoolLib {
         emit IFaxDriftEvents.PoolCreated(poolId, length, dictHash);
     }
 
+    /// @dev Words are public once voted on, so they are only fixed for a day that has not begun.
+    function seedPrompt(State storage st, uint32 poolId, uint256 day, uint64 words) external {
+        uint256 count = words >> 36;
+        if (!st.poolMode[poolId].daily || day <= block.timestamp / 1 days || count == 0 || count > 3) {
+            revert IFaxDriftErrors.BadParams();
+        }
+        st.seeds[poolId][day] = words;
+        emit IFaxDriftEvents.PromptSeeded(poolId, day, words);
+    }
+
     function takeTurn(State storage st, uint32 poolId, address player) external {
         Pool storage pool = st.pools[poolId];
         if (pool.length == 0) revert IFaxDriftErrors.UnknownPool();
@@ -42,19 +52,16 @@ library PoolLib {
                 // yesterday's chains are closed; dropping them keeps the scan on today's
                 unlink(st, chainId);
             } else if (!st.touched[chainId][player]) {
-                (found, step) = _openStep(st, chainId);
+                (found, step) = _openStep(st, chainId, _readers(mode));
                 if (found) break;
             }
             chainId = next;
         }
-        if (!found) {
-            chainId = _newChain(st, pool, poolId);
-            step = 0;
-        }
+        if (!found) (chainId, step) = _newChain(st, pool, poolId);
 
         st.touched[chainId][player] = true;
         uint40 expiry = uint40(block.timestamp) + HOLD_SECS;
-        _claim(st.holds[chainId][step], player, expiry);
+        _claim(st.holds[chainId][step], _readers(mode), player, expiry);
         st.playerHold[player] = PlayerHold(chainId, step, expiry);
         _handOff(st, chainId, step, player);
         emit IFaxDriftEvents.TurnTaken(chainId, step, player, expiry);
@@ -121,7 +128,11 @@ library PoolLib {
         c.next = 0;
     }
 
-    function _newChain(State storage st, Pool storage pool, uint32 poolId) private returns (uint64 chainId) {
+    /// @dev A day's first chain takes the community prompt, if one was set, and so starts at the drawing.
+    function _newChain(State storage st, Pool storage pool, uint32 poolId)
+        private
+        returns (uint64 chainId, uint8 step)
+    {
         chainId = ++st.chainCount;
         Chain storage c = st.chains[chainId];
         c.poolId = poolId;
@@ -132,34 +143,55 @@ library PoolLib {
         else st.chains[pool.tail].next = chainId;
         pool.tail = chainId;
 
-        euint128 promptCard = FHE.randEuint128();
-        FHE.allowThis(promptCard);
-        st.pages[chainId][0].b = euint128.unwrap(promptCard);
+        Page storage prompt = st.pages[chainId][0];
+        uint64 seed = st.seeds[poolId][block.timestamp / 1 days];
+        if (seed == 0) {
+            euint128 promptCard = FHE.randEuint128();
+            FHE.allowThis(promptCard);
+            prompt.b = euint128.unwrap(promptCard);
+        } else {
+            delete st.seeds[poolId][block.timestamp / 1 days];
+            euint64 words = FHE.asEuint64(seed);
+            euint128 card = FHE.asEuint128(seed & ((uint64(1) << 36) - 1));
+            FHE.allowThis(words);
+            FHE.allowThis(card);
+            prompt.author = address(this);
+            prompt.a = euint64.unwrap(words);
+            prompt.b = euint128.unwrap(card);
+            c.nextStep = 1;
+            step = 1;
+        }
         emit IFaxDriftEvents.ChainDealt(chainId, poolId);
     }
 
     /// @dev Oldest page with a free slot: side readings of earlier drawings, then the chain's frontier.
-    function _openStep(State storage st, uint64 chainId) private view returns (bool, uint8) {
+    function _readers(PoolMode memory mode) private pure returns (uint256) {
+        return mode.readers == 0 ? MAX_READERS : mode.readers;
+    }
+
+    function _openStep(State storage st, uint64 chainId, uint256 readers) private view returns (bool, uint8) {
         Chain storage c = st.chains[chainId];
         uint8 frontier = c.nextStep;
         for (uint8 s = 2; s < frontier; s += 2) {
-            if (1 + st.sides[chainId][s].length + _active(st.holds[chainId][s]) < MAX_READERS) return (true, s);
+            // a full page is skipped without reading its hold slots
+            uint256 taken = 1 + st.sides[chainId][s].length;
+            if (taken < readers && taken + _active(st.holds[chainId][s], readers) < readers) return (true, s);
         }
         if (frontier < c.length) {
-            uint256 slots = (frontier != 0 && frontier % 2 == 0) ? MAX_READERS : 1;
-            if (_active(st.holds[chainId][frontier]) < slots) return (true, frontier);
+            uint256 slots = (frontier != 0 && frontier % 2 == 0) ? readers : 1;
+            if (_active(st.holds[chainId][frontier], readers) < slots) return (true, frontier);
         }
         return (false, 0);
     }
 
-    function _active(Hold[3] storage h) private view returns (uint256 n) {
-        for (uint256 i = 0; i < 3; ++i) {
+    function _active(Hold[FAN_READERS] storage h, uint256 readers) private view returns (uint256 n) {
+        for (uint256 i = 0; i < readers; ++i) {
             if (h[i].holder != address(0) && h[i].expiry >= block.timestamp) ++n;
         }
     }
 
-    function _claim(Hold[3] storage h, address player, uint40 expiry) private {
-        for (uint256 i = 0; i < 3; ++i) {
+    function _claim(Hold[FAN_READERS] storage h, uint256 readers, address player, uint40 expiry) private {
+        for (uint256 i = 0; i < readers; ++i) {
             if (h[i].holder == address(0) || h[i].expiry < block.timestamp) {
                 h[i] = Hold(player, expiry);
                 return;
@@ -173,8 +205,9 @@ library PoolLib {
         if (mine.chainId != chainId || mine.step != step || mine.expiry < block.timestamp) {
             revert IFaxDriftErrors.NoHold();
         }
-        Hold[3] storage h = st.holds[chainId][step];
-        for (uint256 i = 0; i < 3; ++i) {
+        Hold[FAN_READERS] storage h = st.holds[chainId][step];
+        uint256 readers = _readers(st.poolMode[st.chains[chainId].poolId]);
+        for (uint256 i = 0; i < readers; ++i) {
             if (h[i].holder == player) {
                 delete h[i];
                 delete st.playerHold[player];

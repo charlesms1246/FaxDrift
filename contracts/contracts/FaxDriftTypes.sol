@@ -11,6 +11,8 @@ uint8 constant KIND_CREATE_TEAM_ROOM = 7;
 
 /// @dev A drawing takes at most this many readers: the main one and two side readers.
 uint8 constant MAX_READERS = 3;
+/// @dev Readers of one drawing in an Odd One Out pool; more would not fit one public decryption.
+uint8 constant FAN_READERS = 24;
 uint256 constant PRINT_GRACE = 10 minutes;
 /// @dev Hosted rooms a creator may open per UTC day before a room has to be paid for.
 uint256 constant FREE_ROOMS_PER_DAY = 5;
@@ -41,6 +43,7 @@ struct Room {
 struct PoolMode {
     uint8 turnsPerDay; // zero is unlimited
     bool daily; // chains close with their UTC day and print after it
+    uint8 readers; // readers per drawing; zero means MAX_READERS
 }
 
 struct Pool {
@@ -134,7 +137,7 @@ struct State {
     mapping(uint64 => Chain) chains;
     mapping(uint64 => mapping(uint256 => Page)) pages;
     mapping(uint64 => mapping(uint256 => SideReading[])) sides;
-    mapping(uint64 => mapping(uint256 => Hold[3])) holds;
+    mapping(uint64 => mapping(uint256 => Hold[FAN_READERS])) holds;
     mapping(address => PlayerHold) playerHold;
     mapping(uint64 => mapping(address => bool)) touched;
     mapping(address => uint256) score;
@@ -147,6 +150,7 @@ struct State {
     mapping(address => bytes32) rewardPaid; // euint64 total that actually moved
     mapping(address => mapping(uint256 => bytes32)) rewardPaidOn; // euint64, per UTC day
     mapping(uint256 => bytes32) totalPaidOn; // euint64, per UTC day
+    mapping(uint32 => mapping(uint256 => uint64)) seeds; // community prompt of a pool and UTC day
 }
 
 struct RewardConfig {
@@ -177,6 +181,8 @@ interface IFaxDriftEvents {
     event Points(uint256 indexed chainId, address indexed player, uint32 relay, uint32 rarity);
     event RewardEarned(address indexed player, uint256 amount);
     event RewardClaimed(address indexed player);
+    event PromptSeeded(uint256 indexed poolId, uint256 day, uint64 words);
+    event CuratorSet(address curator);
     event RoomPending(uint256 indexed roomId, uint64 fee);
     event PaymentRequested(uint256 indexed roomId, bytes32 paid);
     event RoomActivated(uint256 indexed roomId);
@@ -220,4 +226,5 @@ interface IFaxDriftErrors {
     error TurnLimit();
     error NothingOwed();
     error AlreadySet();
+    error NotCurator();
 }

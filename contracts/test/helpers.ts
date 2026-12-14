@@ -237,7 +237,10 @@ export class World {
       const readings = [main, ...(await this.game.sideReadings(chainId, s + 1))]
         .filter((r: any) => r.submitted)
         .map((r: any) => ({ player: r.author as string, words: words(r.words) }));
-      chain.drawings.push({ drawer: drawing.author, card: slotsOf(card), readings });
+      const mask = value(drawing.slotMask);
+      chain.drawings.push({
+        drawer: drawing.author, card: slotsOf(card), readings, mask: mask === undefined ? undefined : Number(mask),
+      });
     }
     return chain;
   }

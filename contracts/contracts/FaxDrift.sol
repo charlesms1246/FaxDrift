@@ -54,6 +54,7 @@ contract FaxDrift is
     RewardConfig public reward;
     uint64 public roomFee; // for rooms past the free daily quota, in token units; zero disables the quota
     address public stakedRooms; // the only contract that may open and fill staked rooms
+    address public curator; // may set community prompts
 
     mapping(address => mapping(address => uint64)) public delegationExpiry; // zero if none or revoked
     mapping(address => mapping(address => bool)) public sessionRevoked;
@@ -77,7 +78,7 @@ contract FaxDrift is
     }
 
     function createPool(uint8 length, bytes32 dictHash) external onlyOwner returns (uint32) {
-        return PoolLib.createPool(_state, length, dictHash, PoolMode(0, false));
+        return PoolLib.createPool(_state, length, dictHash, PoolMode(0, false, 0));
     }
 
     function createModePool(uint8 length, bytes32 dictHash, uint8 turnsPerDay, bool daily)
@@ -85,7 +86,24 @@ contract FaxDrift is
         onlyOwner
         returns (uint32)
     {
-        return PoolLib.createPool(_state, length, dictHash, PoolMode(turnsPerDay, daily));
+        return PoolLib.createPool(_state, length, dictHash, PoolMode(turnsPerDay, daily, 0));
+    }
+
+    /// @notice Odd One Out: a day's drawings each go to many readers, and print when the day ends.
+    function createFanPool(bytes32 dictHash, uint8 turnsPerDay) external onlyOwner returns (uint32) {
+        return PoolLib.createPool(_state, 3, dictHash, PoolMode(turnsPerDay, true, FAN_READERS));
+    }
+
+    function setCurator(address account) external onlyOwner {
+        curator = account;
+        emit CuratorSet(account);
+    }
+
+    /// @notice Fixes the community-voted prompt of a daily pool for a coming UTC day; `words` is packed like a page.
+    function seedPrompt(uint256 poolId, uint256 day, uint64 words) external {
+        if (msg.sender != curator && msg.sender != owner()) revert NotCurator();
+        if (poolId >= _state.poolCount) revert UnknownPool();
+        PoolLib.seedPrompt(_state, uint32(poolId), day, words);
     }
 
     function setRoomFee(uint64 fee) external onlyOwner {
