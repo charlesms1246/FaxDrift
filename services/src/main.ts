@@ -1,8 +1,13 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createPublicClient, createWalletClient, defineChain, http, parseEther } from "viem";
+import { createPublicClient, createWalletClient, defineChain, http, parseEther, type Hex, type WalletClient } from "viem";
 import { nonceManager, privateKeyToAccount } from "viem/accounts";
+import { BotRunner } from "./bots.ts";
+import { gameAbi, gameReader } from "./chain.ts";
+import { doodleFor } from "./doodles.ts";
 import { env, envAddress, envKey } from "./env.ts";
+import { createFhe } from "./fhe.ts";
+import { Keeper } from "./keeper.ts";
 import { createRelayerServer } from "./http.ts";
 import { Budget } from "./limits.ts";
 import { Relayer } from "./relayer.ts";
@@ -32,6 +37,51 @@ await votes.load();
 
 const relayer = new Relayer({ contract, chainId, publicClient, walletClient, budget, blobs });
 setInterval(() => void relayer.flush(), Number(env("BATCH_MS", "3000")));
+
+const local = chainId === 31337;
+const game = gameReader(publicClient, contract);
+const fheFor = (client: WalletClient) => createFhe({ publicClient, walletClient: client, contract, rpcUrl, local });
+const tickMs = Number(env("TICK_MS", "5000"));
+
+// The keeper and the bots are optional so the relayer can also run on its own.
+if (process.env.KEEPER_PRIVATE_KEY) {
+  const keeperAccount = privateKeyToAccount(envKey("KEEPER_PRIVATE_KEY"), { nonceManager });
+  const keeperWallet = createWalletClient({ chain, transport: http(rpcUrl), account: keeperAccount });
+  const keeper = new Keeper({
+    game,
+    publicDecrypt: (handles) => fheFor(keeperWallet).publicDecrypt(handles),
+    write: async (functionName, args) => {
+      const call = { address: contract, abi: gameAbi, functionName, args, account: keeperAccount } as never;
+      const gas = await publicClient.estimateContractGas(call);
+      const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
+      if (!budget.allows(gas * maxFeePerGas)) throw new Error("daily gas budget reached");
+      const hash = await keeperWallet.writeContract({ ...(call as object), gas, chain } as never);
+      const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
+      budget.record(receipt.gasUsed * receipt.effectiveGasPrice);
+      if (receipt.status !== "success") throw new Error(`${functionName} reverted`);
+    },
+  });
+  setInterval(() => void keeper.tick(), tickMs);
+  console.log(`keeper ${keeperAccount.address} running`);
+}
+
+const botKeys = (process.env.BOT_PRIVATE_KEYS ?? "").split(",").filter(Boolean);
+if (botKeys.length) {
+  if (!botKeys.every((k) => /^0x[0-9a-fA-F]{64}$/.test(k))) throw new Error("BOT_PRIVATE_KEYS is malformed");
+  const bots = botKeys.map((key) => {
+    const botAccount = privateKeyToAccount(key as Hex);
+    return { account: botAccount, fhe: fheFor(createWalletClient({ chain, transport: http(rpcUrl), account: botAccount })) };
+  });
+  const runner = new BotRunner({
+    game, bots, contract, chainId,
+    relayer: account.address,
+    submit: (move) => relayer.enqueue(move),
+    drawing: (hash) => blobs.get(hash),
+    doodle: (word) => doodleFor(word),
+  });
+  setInterval(() => void runner.tick(), tickMs);
+  console.log(`${bots.length} bots: ${bots.map((b) => b.account.address).join(", ")}`);
+}
 
 const port = Number(env("PORT", "8787"));
 createRelayerServer({
