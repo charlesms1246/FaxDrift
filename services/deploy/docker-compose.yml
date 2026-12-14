@@ -1,0 +1,26 @@
+# Run on the relayer host from this directory, with a .env file beside it (see .env.example).
+services:
+  relayer:
+    build:
+      context: ../..
+      dockerfile: services/Dockerfile
+    env_file: .env
+    environment:
+      TRUST_PROXY: "1"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${RELAYER_HOST} --to relayer:8787
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+    restart: unless-stopped
+volumes:
+  data:
+  caddy:
