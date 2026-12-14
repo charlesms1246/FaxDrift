@@ -78,6 +78,7 @@ if (botKeys.length) {
     submit: (move) => relayer.enqueue(move),
     drawing: (hash) => blobs.get(hash),
     doodle: (word) => doodleFor(word),
+    floodSeats: Number(env("BOT_FLOOD_SEATS", "12")),
   });
   setInterval(() => void runner.tick(), tickMs);
   console.log(`${bots.length} bots: ${bots.map((b) => b.account.address).join(", ")}`);

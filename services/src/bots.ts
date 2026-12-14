@@ -25,6 +25,11 @@ export interface BotDeps {
   doodle(word: number): Stroke[];
   /** How long a public room waits for humans before a bot takes a free seat. */
   joinAfterMs?: number;
+  /**
+   * Seats bots may hold in unfinished rooms regardless of how many people are playing (the launch
+   * flood). Beyond that, one bot seat per five people. Unset means no limit.
+   */
+  floodSeats?: number;
   now?: () => number;
 }
 
@@ -43,6 +48,10 @@ export function scribble(seed: number): Stroke[] {
   });
 }
 
+export function botAllowance(activePeople: number, floodSeats: number): number {
+  return Math.max(floodSeats, Math.floor(activePeople / 5));
+}
+
 const pick = <T>(list: T[], n: number): T[] => {
   const pool = [...list];
   const out: T[] = [];
@@ -55,6 +64,8 @@ export class BotRunner {
   private busy = false;
   private waiting = new Map<bigint, number>();
   private sent = new Map<string, number>();
+  /** Bot seats still allowed to be taken during the current tick. */
+  private spare = Infinity;
 
   constructor(deps: BotDeps) {
     this.deps = deps;
@@ -65,6 +76,7 @@ export class BotRunner {
     this.busy = true;
     try {
       const count = await this.deps.game.roomCount();
+      this.spare = await this.spareSeats(count);
       for (let id = 1n; id <= count; id++) {
         try {
           await this.room(id);
@@ -75,6 +87,27 @@ export class BotRunner {
     } finally {
       this.busy = false;
     }
+  }
+
+  private async spareSeats(rooms: bigint): Promise<number> {
+    const { game, floodSeats } = this.deps;
+    if (floodSeats === undefined) return Infinity;
+    const botSet = this.botAddresses();
+    const people = new Set<string>();
+    let botSeats = 0;
+    for (let id = 1n; id <= rooms; id++) {
+      const room = await game.room(id);
+      if (room.round >= room.seats) continue;
+      for (const seat of await game.seatsOf(id)) {
+        if (botSet.has(seat.toLowerCase())) botSeats++;
+        else people.add(seat.toLowerCase());
+      }
+    }
+    return botAllowance(people.size, floodSeats) - botSeats;
+  }
+
+  private botAddresses() {
+    return new Set(this.deps.bots.map((b) => b.account.address.toLowerCase()));
   }
 
   private now() {
@@ -110,13 +143,14 @@ export class BotRunner {
 
   private async fill(id: bigint, open: boolean, seats: string[]) {
     // Only join rooms where a person is already waiting.
-    const botSet = new Set(this.deps.bots.map((b) => b.account.address.toLowerCase()));
-    if (!open || !seats.some((s) => !botSet.has(s))) return;
+    const botSet = this.botAddresses();
+    if (this.spare <= 0 || !open || !seats.some((s) => !botSet.has(s))) return;
     const since = this.waiting.get(id) ?? this.now();
     this.waiting.set(id, since);
     if (this.now() - since < (this.deps.joinAfterMs ?? 30_000)) return;
     const bot = this.deps.bots.find((b) => !seats.includes(b.account.address.toLowerCase()));
     if (bot && this.once(`join:${id}:${seats.length}`)) {
+      this.spare--;
       await this.send(bot, MoveKind.JoinRoom, id, 0, { data: ZERO as Hex });
     }
   }

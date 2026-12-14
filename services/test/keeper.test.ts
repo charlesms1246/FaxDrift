@@ -5,7 +5,7 @@ import type { Hex } from "viem";
 import { MoveKind, unpackCard, unpackWords, type Move } from "../../shared/src/codec.ts";
 import { decodeStrokes } from "../../shared/src/strokes.ts";
 import { open } from "../../shared/src/seal.ts";
-import { BotRunner, scribble } from "../src/bots.ts";
+import { botAllowance, BotRunner, scribble } from "../src/bots.ts";
 import { Keeper } from "../src/keeper.ts";
 import type { GameReader, PageView, RoomView, ChainView } from "../src/chain.ts";
 import type { EncryptValue, Fhe } from "../src/fhe.ts";
@@ -80,7 +80,7 @@ test("one failing chain does not stop the others", async () => {
   assert.deepEqual(done, [[2n]]);
 });
 
-function botSetup(w: ReturnType<typeof world>, clears: Map<Hex, bigint>, clock: { t: number }) {
+function botSetup(w: ReturnType<typeof world>, clears: Map<Hex, bigint>, clock: { t: number }, floodSeats?: number) {
   const sent: Move[] = [];
   const encrypted: EncryptValue[][] = [];
   const fhe: Fhe = {
@@ -91,7 +91,7 @@ function botSetup(w: ReturnType<typeof world>, clears: Map<Hex, bigint>, clock: 
   const bots = [0, 1, 2].map(() => ({ account: privateKeyToAccount(generatePrivateKey()), fhe }));
   const runner = new BotRunner({
     game: w.game, bots, relayer: human, contract: human, chainId: 31337,
-    submit: async (m) => void sent.push(m), drawing: async () => null, doodle: (word) => scribble(word), now: () => clock.t,
+    submit: async (m) => void sent.push(m), drawing: async () => null, doodle: (word) => scribble(word), now: () => clock.t, floodSeats,
   });
   return { sent, encrypted, bots, runner };
 }
@@ -156,4 +156,16 @@ test("bots write from their prompt card, then draw exactly what they received", 
   assert.deepEqual([slots[0], slots[1]], [8, 9]);
   const bytes = await open(key!.value as bigint, Buffer.from(s.sent[0]!.sealedDrawing.slice(2), "hex"));
   assert.ok(decodeStrokes(bytes).length > 0);
+});
+
+test("after the launch flood, bots hold one seat per five people", async () => {
+  assert.deepEqual([botAllowance(0, 0), botAllowance(4, 0), botAllowance(5, 0), botAllowance(50, 0), botAllowance(3, 12)], [0, 0, 1, 10, 12]);
+  const w = world({ joined: 1 });
+  w.seats.push(human);
+  const clock = { t: 0 };
+  const { sent, runner } = botSetup(w, new Map(), clock, 0);
+  await runner.tick();
+  clock.t = 60_000;
+  await runner.tick();
+  assert.equal(sent.length, 0);
 });
