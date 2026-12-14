@@ -39,7 +39,11 @@ export interface ChainOptions {
 export async function connectChain({ relayerUrl, contract: pinned, deployBlock = 0n, rpcUrl: ownRpc }: ChainOptions): Promise<ChainGame> {
   const api = relayerApi(relayerUrl);
   // With the relayer down, a pinned contract on Sepolia is enough to read and to play from the wallet.
-  const config = (await api.config().catch(() => ({ chainId: sepolia.id, contract: pinned }))) as Record<string, string>;
+  // Nothing renders until this settles, so a slow relayer gets a short wait when the address is pinned.
+  const asked = api.config();
+  const fallback = () => ({ chainId: sepolia.id, contract: pinned });
+  const late = pinned ? new Promise<ReturnType<typeof fallback>>((resolve) => setTimeout(() => resolve(fallback()), 2500)) : null;
+  const config = (await (late ? Promise.race([asked, late]) : asked).catch(fallback)) as Record<string, string>;
   const network = NETWORKS[Number(config.chainId) as keyof typeof NETWORKS];
   const claimed = config.contract;
   const rpcUrl = ownRpc || config.rpcUrl || network?.viem.rpcUrls.default.http[0];

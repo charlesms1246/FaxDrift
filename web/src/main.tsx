@@ -17,6 +17,8 @@ async function load(): Promise<Game> {
   return connectChain({ relayerUrl: relayer!, contract, rpcUrl, deployBlock: BigInt(block || 0) });
 }
 
+root.render(<p className="oops" role="status">Warming up the line...</p>);
+
 load().then(
   (game) => root.render(
     <StrictMode>
