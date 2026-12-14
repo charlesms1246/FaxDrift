@@ -6,6 +6,7 @@
 import { parseAbi, type Hex, type PublicClient } from "viem";
 
 export const paymentEvents = parseAbi([
+  "event RewardEarned(address indexed player, uint256 amount)",
   "event PaymentRequested(uint256 indexed roomId, bytes32 paid)",
   "event RoomActivated(uint256 indexed roomId)",
   "event StakedRoomCreated(uint256 indexed roomId, address indexed host, uint64 stake)",
@@ -23,13 +24,14 @@ export const stakedAbi = parseAbi([
   "function settle(uint256 roomId)",
   "function refundStuck(uint256 roomId)",
   "function claim(uint256 roomId, address player)",
-  "function tables(uint256 roomId) view returns (uint8 status, uint8 seats, uint8 seated, uint40 createdAt, uint40 filledAt, uint64 stake, bytes32 inviteHash)",
+  "function claimReward(address player)",
+  "function tables(uint256 roomId) view returns (uint8 status, uint8 seats, uint8 seated, uint40 createdAt, uint40 filledAt, uint64 stake)",
   "function owed(uint256 roomId, address player) view returns (uint256)",
   "function seatsOf(uint256 roomId) view returns (address[])",
 ]);
 
 export interface Table { status: number; seats: number; seated: number; createdAt: number; filledAt: number }
-export interface PaymentLog { eventName: string; args: { roomId: bigint; player?: Hex; paid?: Hex | boolean } }
+export interface PaymentLog { eventName: string; args: { roomId: bigint; player?: Hex; paid?: Hex | boolean; amount?: bigint } }
 
 export interface PaymentsDeps {
   logs(): Promise<PaymentLog[]>;
@@ -48,6 +50,8 @@ export class Payments {
   private activations = new Map<bigint, Hex>();
   private stakes = new Map<string, { roomId: bigint; player: Hex; paid: Hex }>();
   private tables = new Set<bigint>();
+  /** Players with earnings nobody has pushed to them yet. */
+  private earners = new Set<Hex>();
   private busy = false;
   private deps: PaymentsDeps;
 
@@ -63,6 +67,7 @@ export class Payments {
     else if (eventName === "StakedRoomCreated") this.tables.add(roomId);
     else if (eventName === "StakeRequested") this.stakes.set(key, { roomId, player: player!, paid: paid as Hex });
     else if (eventName === "StakeResolved") this.stakes.delete(key);
+    else if (eventName === "RewardEarned") this.earners.add(player!);
   }
 
   private async attempt(label: string, fn: () => Promise<void>) {
@@ -90,6 +95,13 @@ export class Payments {
           const r = await this.deps.publicDecrypt([s.paid]);
           await this.deps.write("staked", "confirm", [s.roomId, s.player, r.cleartexts, r.proof]);
           this.stakes.delete(key);
+        });
+      }
+      // A daily limit may hold part back; the player can claim the rest, and new earnings push it too.
+      for (const player of this.earners) {
+        await this.attempt(`reward ${player}`, async () => {
+          await this.deps.write("game", "claimReward", [player]);
+          this.earners.delete(player);
         });
       }
       for (const roomId of this.tables) await this.attempt(`table ${roomId}`, () => this.close(roomId, now));

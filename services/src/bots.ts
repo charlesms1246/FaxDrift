@@ -2,7 +2,7 @@
  * Rule-based bots. A bot is an ordinary player: it signs moves with its own key and they travel
  * through the relayer like anyone else's. It can only read what the contract allows its seat to read.
  */
-import { keccak256, type Hex, type LocalAccount } from "viem";
+import { keccak256, type Hex, type LocalAccount, zeroAddress } from "viem";
 import { buildReal, eip712Domain, MoveKind, moveMessage, moveTypes, packWords, unpackCard, unpackWords, type Move } from "../../shared/src/codec.ts";
 import { encodeStrokes, type Stroke } from "../../shared/src/strokes.ts";
 import { seal } from "../../shared/src/seal.ts";
@@ -137,7 +137,7 @@ export class BotRunner {
     const [teams, steps] = await game.roomShape(id);
     if (room.round >= steps) return;
     const seats = (await game.seatsOf(id)).map((a) => a.toLowerCase());
-    if (room.joined < room.seats) return this.fill(id, room.botsAllowed && room.inviteHash === ZERO, seats);
+    if (room.joined < room.seats) return this.fill(id, room.botsAllowed && room.inviteKey === zeroAddress, seats);
     const chains = await game.chainsOf(id);
     const n = room.seats;
     for (const bot of bots) {
@@ -162,7 +162,7 @@ export class BotRunner {
     const bot = this.deps.bots.find((b) => !seats.includes(b.account.address.toLowerCase()));
     if (bot && this.once(`join:${id}:${seats.length}`)) {
       this.spare--;
-      await this.send(bot, MoveKind.JoinRoom, id, 0, { data: ZERO as Hex });
+      await this.send(bot, MoveKind.JoinRoom, id, 0, { data: "0x" });
     }
   }
 

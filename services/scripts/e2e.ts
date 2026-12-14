@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPublicClient, createWalletClient, defineChain, encodeAbiParameters, http, keccak256, parseEventLogs, parseAbi, type Hex } from "viem";
+import { createPublicClient, createWalletClient, defineChain, encodeAbiParameters, http, keccak256, parseEventLogs, parseAbi, type Hex, zeroAddress } from "viem";
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { buildReal, delegateTypes, eip712Domain, MoveKind, moveMessage, moveTypes, packWords, unpackCard, unpackWords, type Move } from "../../shared/src/codec.ts";
 import { decodeStrokes, encodeStrokes } from "../../shared/src/strokes.ts";
@@ -100,12 +100,12 @@ const startBlock = await publicClient.getBlockNumber();
 const roomsBefore = await game.roomCount();
 await play(MoveKind.CreateRoom, 0n, 0, {
   data: encodeAbiParameters(
-    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "bytes32" }, { type: "bool" }],
-    [4, 3600, 3600, buildDictionary().hash, zero, true],
+    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "address" }, { type: "bool" }],
+    [4, 3600, 3600, buildDictionary().hash, zeroAddress, true],
   ),
 });
 const roomId = roomsBefore + 1n;
-await play(MoveKind.JoinRoom, roomId, 0, { data: zero });
+await play(MoveKind.JoinRoom, roomId, 0, { data: "0x" });
 await until("bots fill the room", async () => (await game.room(roomId)).joined === 4);
 console.log("room", roomId, "full");
 

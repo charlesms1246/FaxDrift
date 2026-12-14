@@ -2,7 +2,7 @@
 import { parseAbi, type Hex, type PublicClient } from "viem";
 
 export const gameAbi = parseAbi([
-  "struct RoomView { address creator; uint8 seats; uint8 joined; uint8 round; uint64 deadline; uint32 drawSecs; uint32 readSecs; bool botsAllowed; bytes32 dictHash; bytes32 inviteHash; }",
+  "struct RoomView { address creator; uint8 seats; uint8 joined; uint8 round; uint64 deadline; uint32 drawSecs; uint32 readSecs; bool botsAllowed; bytes32 dictHash; address inviteKey; }",
   "struct ChainView { uint256 roomId; uint256 poolId; uint8 length; uint8 nextStep; bool complete; bool printed; bool settled; bytes32 dictHash; }",
   "struct PageView { address author; bool submitted; bytes32 sealedHash; bytes32 words; bytes32 key; bytes32 card; bytes32 slotMask; }",
   "function roomCount() view returns (uint256)",
@@ -22,7 +22,7 @@ export const gameAbi = parseAbi([
 
 export interface RoomView {
   creator: Hex; seats: number; joined: number; round: number; deadline: bigint;
-  drawSecs: number; readSecs: number; botsAllowed: boolean; dictHash: Hex; inviteHash: Hex;
+  drawSecs: number; readSecs: number; botsAllowed: boolean; dictHash: Hex; inviteKey: Hex;
 }
 export interface ChainView {
   roomId: bigint; poolId: bigint; length: number; nextStep: number;

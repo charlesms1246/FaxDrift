@@ -65,3 +65,13 @@ test("relay and rarity scoring", () => {
   assert.deepEqual(s.get("b"), { relay: 1, rarity: 3 });
   assert.deepEqual(s.get("c"), { relay: 0, rarity: 2 });
 });
+
+test("a drawing that hides the received words scores nothing, and its spare slots never count", () => {
+  const card = [10, 11, 12, 13, 14, 15, 16, 17];
+  const drawing = { drawer: "d", card, mask: 0b00000111, readings: [{ player: "r", words: [10, 11] }] };
+  const honest = { promptCard: [10, 11], promptWords: [10, 11], drawings: [drawing] };
+  assert.deepEqual(scoreChain(honest).get("r"), { relay: 2, rarity: 0 });
+  assert.equal(scoreChain({ ...honest, drawings: [{ ...drawing, mask: 0b00111000 }] }).size, 0);
+  const short = { promptCard: [10, 12], promptWords: [10], drawings: [{ ...drawing, readings: [{ player: "r", words: [12] }] }] };
+  assert.equal(scoreChain(short).size, 0);
+});

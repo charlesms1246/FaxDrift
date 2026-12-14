@@ -71,3 +71,14 @@ test("pushes payouts from a closed table", async () => {
   await s.payments.tick(2000);
   assert.deepEqual(s.calls, ["claim"]);
 });
+
+test("pushes each earner's reward once, retrying a failure", async () => {
+  const refuse = new Set(["claimReward"]);
+  const earned: PaymentLog = { eventName: "RewardEarned", args: { roomId: 0n, player: a, amount: 5n } };
+  const s = setup(open, [earned, earned], refuse);
+  await s.payments.tick(1000);
+  refuse.clear();
+  await s.payments.tick(1000);
+  await s.payments.tick(1000);
+  assert.deepEqual(s.calls, ["claimReward"]);
+});

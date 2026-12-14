@@ -75,6 +75,11 @@ export function buildReal(slotMask: number, ids: number[]): bigint {
 
 export const Award = { drift: 0, save: 1, prompt: 2 } as const;
 
+/** Signed with a room's invite key; it names the joiner, so a copy is useless to anyone else. */
+export const inviteTypes = {
+  Invite: [{ name: "roomId", type: "uint256" }, { name: "player", type: "address" }],
+} as const;
+
 export const voteTypes = {
   Vote: [
     { name: "voter", type: "address" }, { name: "sessionKey", type: "address" },

@@ -15,7 +15,7 @@ const ZERO = h(0);
 const human = "0x2222222222222222222222222222222222222222" as Hex;
 
 function world(over: Partial<RoomView> = {}) {
-  const room: RoomView = { creator: human, seats: 4, joined: 4, round: 0, deadline: 1000n, drawSecs: 90, readSecs: 45, botsAllowed: true, dictHash: ZERO, inviteHash: ZERO, ...over };
+  const room: RoomView = { creator: human, seats: 4, joined: 4, round: 0, deadline: 1000n, drawSecs: 90, readSecs: 45, botsAllowed: true, dictHash: ZERO, inviteKey: "0x0000000000000000000000000000000000000000", ...over };
   const chains = new Map<bigint, ChainView>();
   const pages = new Map<string, PageView>();
   const seats: Hex[] = [];
@@ -111,7 +111,7 @@ test("bots take free seats only after a person has waited", async () => {
 });
 
 test("bots never join private or bot-free rooms, or rooms with no person", async () => {
-  for (const over of [{ inviteHash: h(5) }, { botsAllowed: false }, { joined: 0 }]) {
+  for (const over of [{ inviteKey: human }, { botsAllowed: false }, { joined: 0 }]) {
     const w = world({ joined: 1, ...over });
     if (w.room.joined) w.seats.push(human);
     const clock = { t: 0 };
