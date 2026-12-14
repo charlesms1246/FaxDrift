@@ -7,6 +7,7 @@ import type { Relayer } from "./relayer.ts";
 import { RateLimit, type Budget } from "./limits.ts";
 import type { BlobStore, Reports } from "./store.ts";
 import type { Votes } from "./votes.ts";
+import { dayOf, seasonOf, type Stats } from "./stats.ts";
 
 const MAX_BODY = 32 * 1024;
 
@@ -15,6 +16,7 @@ export interface ServerDeps {
   blobs: BlobStore;
   reports: Reports;
   votes: Votes;
+  stats: Stats;
   budget: Budget;
   publicClient: PublicClient;
   walletClient: WalletClient;
@@ -114,6 +116,16 @@ export function createRelayerServer(d: ServerDeps): Server {
       }
       m = /^\/v1\/votes\/(\d{1,20})$/.exec(path);
       if (m) return { status: 200, body: d.votes.tally(m[1]!) };
+      const now = Math.floor(Date.now() / 1000);
+      if (path === "/v1/leaderboard") {
+        const current = seasonOf(dayOf(now));
+        const asked = url.searchParams.get("season") ?? String(current);
+        if (asked !== "all" && !/^\d{1,6}$/.test(asked)) throw new BadRequest("invalid season");
+        const season = asked === "all" ? asked : Number(asked);
+        return { status: 200, body: { season, current, rows: d.stats.leaderboard(season) } };
+      }
+      m = /^\/v1\/players\/(0x[0-9a-fA-F]{40})$/.exec(path);
+      if (m) return { status: 200, body: d.stats.player(address(m[1], "player"), now) };
     }
     if (req.method === "POST") {
       if (!writes.take(ip)) return { status: 429, body: { error: "slow down" } };

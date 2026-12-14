@@ -15,6 +15,7 @@ import { BadRequest, move as parseMove } from "../src/parse.ts";
 import { Relayer } from "../src/relayer.ts";
 import { BlobStore, Reports } from "../src/store.ts";
 import { Votes } from "../src/votes.ts";
+import { Stats } from "../src/stats.ts";
 
 const contract = "0x1111111111111111111111111111111111111111";
 const chainId = 31337;
@@ -71,7 +72,7 @@ before(async () => {
   const blobs = new BlobStore(join(dir, "blobs"));
   relayer = new Relayer({ contract, chainId, publicClient: publicClient as never, walletClient: walletClient as never, budget, blobs });
   server = createRelayerServer({
-    relayer, blobs, budget, reports: new Reports(join(dir, "r.jsonl")), votes: new Votes(join(dir, "v.jsonl")),
+    relayer, blobs, budget, stats: new Stats(), reports: new Reports(join(dir, "r.jsonl")), votes: new Votes(join(dir, "v.jsonl")),
     publicClient: publicClient as never, walletClient: walletClient as never, contract, chainId,
     publicRpcUrl: "http://rpc.invalid", allowedOrigins: ["http://app.test"], trustProxy: false,
   });

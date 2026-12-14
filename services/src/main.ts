@@ -11,6 +11,7 @@ import { Keeper } from "./keeper.ts";
 import { createRelayerServer } from "./http.ts";
 import { Budget } from "./limits.ts";
 import { Relayer } from "./relayer.ts";
+import { Indexer, Stats } from "./stats.ts";
 import { BlobStore, Reports } from "./store.ts";
 import { Votes } from "./votes.ts";
 
@@ -85,9 +86,15 @@ if (botKeys.length) {
   console.log(`${bots.length} bots: ${bots.map((b) => b.account.address).join(", ")}`);
 }
 
+const stats = new Stats();
+if (process.env.DEPLOY_BLOCK !== undefined) {
+  const indexer = new Indexer(publicClient, contract, stats, BigInt(env("DEPLOY_BLOCK")), local ? 0n : 2n);
+  setInterval(() => void indexer.tick(), tickMs);
+}
+
 const port = Number(env("PORT", "8787"));
 createRelayerServer({
-  relayer, blobs, reports, votes, budget, publicClient, walletClient, contract, chainId,
+  relayer, blobs, reports, votes, stats, budget, publicClient, walletClient, contract, chainId,
   publicRpcUrl: env("PUBLIC_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com"),
   allowedOrigins: env("ALLOWED_ORIGINS", "http://localhost:5173").split(","),
   trustProxy: env("TRUST_PROXY", "0") === "1",
