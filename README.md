@@ -84,12 +84,12 @@ From one 4-seat room on Sepolia (one scripted player, three bots):
 | Move | Gas |
 |---|---|
 | Create room | 1.28M |
-| Join room | 0.82M to 0.92M |
+| Join room | 0.82M to 0.83M |
 | Submit words | 1.56M |
 | Submit drawing, with the next card | 2.40M |
 | Submit the last drawing | 1.11M |
-| Print one chain | 0.91M |
-| Finalize four chains | 2.47M |
+| Print one chain | 0.92M |
+| Finalize four chains | 2.33M |
 
 ## Limits
 
