@@ -1,0 +1,17 @@
+{
+  "address": "0x68E8217c8FF9dfd1284CDd06a0AB4321AE735354",
+  "libraries": {
+    "CardLib": "0x9688390317C63a4C9808577e88E05c8a7d2f3Ef9",
+    "RoomLib": "0x0f7Db3eF6a613C0D974E40A27855a83cd55E596E",
+    "PoolLib": "0x2642af1DfDce08AC36e59E34E0C56495Cd9c20f2",
+    "PrintLib": "0x580a5E2abC32817CcAF16E81EB77362Ac5AB8aAF"
+  },
+  "constructorArgs": [
+    "0x4E7B06D78965594eB5EF5414c357ca21E1554491",
+    "100000",
+    "10000000"
+  ],
+  "dictHash": "0x0649fb84e87a13e7cfcf701caf43802583db31466d8e02b3e5df91d86a90e4a4",
+  "stakedRooms": "0x26F24e8960De72D02fBad1E8bA3e05b4EDfEeaBA",
+  "block": 12337145
+}
