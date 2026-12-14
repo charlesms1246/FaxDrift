@@ -64,6 +64,8 @@ export class BotRunner {
   private busy = false;
   private waiting = new Map<bigint, number>();
   private sent = new Map<string, number>();
+  /** When each still-unfilled room was first noticed. */
+  private unfilled = new Map<bigint, number>();
   /** Bot seats still allowed to be taken during the current tick. */
   private spare = Infinity;
 
@@ -98,6 +100,12 @@ export class BotRunner {
     for (let id = 1n; id <= rooms; id++) {
       const room = await game.room(id);
       if (room.round >= (await game.roomShape(id))[1]) continue;
+      // A room nobody filled within a day is abandoned and stops using up bot seats.
+      if (room.round === 0) {
+        const since = this.unfilled.get(id) ?? this.now();
+        this.unfilled.set(id, since);
+        if (this.now() - since > 86_400_000) continue;
+      }
       for (const seat of await game.seatsOf(id)) {
         if (botSet.has(seat.toLowerCase())) botSeats++;
         else people.add(seat.toLowerCase());

@@ -9,6 +9,7 @@ import { env, envAddress, envKey } from "./env.ts";
 import { createFhe } from "./fhe.ts";
 import { Keeper } from "./keeper.ts";
 import { createRelayerServer } from "./http.ts";
+import { every } from "./loop.ts";
 import { Links } from "./links.ts";
 import { paymentLogs, Payments, stakedAbi, type Table } from "./payments.ts";
 import { Budget } from "./limits.ts";
@@ -39,7 +40,7 @@ await reports.load();
 await votes.load();
 
 const relayer = new Relayer({ contract, chainId, publicClient, walletClient, budget, blobs });
-setInterval(() => void relayer.flush(), Number(env("BATCH_MS", "3000")));
+every(Number(env("BATCH_MS", "3000")), "relayer", () => relayer.flush());
 
 const local = chainId === 31337;
 const game = gameReader(publicClient, contract);
@@ -65,7 +66,7 @@ if (process.env.KEEPER_PRIVATE_KEY) {
     publicDecrypt: (handles) => keeperFhe.publicDecrypt(handles),
     write: (functionName, args) => send({ address: contract, abi: gameAbi, functionName, args, account: keeperAccount }, functionName),
   });
-  setInterval(() => void keeper.tick(), tickMs);
+  every(tickMs, "keeper", () => keeper.tick());
 
   if (process.env.STAKED_ROOMS && process.env.DEPLOY_BLOCK !== undefined) {
     const staked = envAddress("STAKED_ROOMS");
@@ -83,7 +84,7 @@ if (process.env.KEEPER_PRIVATE_KEY) {
       write: (target, functionName, args) =>
         send({ address: target === "game" ? contract : staked, abi: stakedAbi, functionName, args, account: keeperAccount }, functionName),
     });
-    setInterval(() => void payments.tick(), tickMs);
+    every(tickMs, "payments", () => payments.tick());
   }
   console.log(`keeper ${keeperAccount.address} running`);
 }
@@ -104,14 +105,14 @@ if (botKeys.length) {
     floodSeats: Number(env("BOT_FLOOD_SEATS", "12")),
     joinAfterMs: Number(env("BOT_JOIN_MS", "30000")),
   });
-  setInterval(() => void runner.tick(), tickMs);
+  every(tickMs, "runner", () => runner.tick());
   console.log(`${bots.length} bots: ${bots.map((b) => b.account.address).join(", ")}`);
 }
 
 const stats = new Stats();
 if (process.env.DEPLOY_BLOCK !== undefined) {
   const indexer = new Indexer(publicClient, contract, stats, BigInt(env("DEPLOY_BLOCK")), local ? 0n : 2n);
-  setInterval(() => void indexer.tick(), tickMs);
+  every(tickMs, "indexer", () => indexer.tick());
 }
 
 const port = Number(env("PORT", "8787"));
