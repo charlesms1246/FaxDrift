@@ -1,3 +1,4 @@
+import { bounceReason } from "../src/game/chain.ts";
 import { bytesToHex, encodeAbiParameters, encodeEventTopics, keccak256, recoverTypedDataAddress, type Hex, type Log } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
@@ -61,6 +62,8 @@ async function world() {
       if (fn === "sideReadings") return [];
       throw new Error(`unexpected ${fn}`);
     },
+    readAt: async () => { throw new Error("unexpected"); },
+    chainTime: async () => 0,
     receiptLogs: async (): Promise<Log[]> => [{
       address: contract,
       topics: encodeEventTopics({ abi: gameAbi, eventName: "TurnTaken", args: { chainId: 1n, player: owner.address } }),
@@ -71,8 +74,7 @@ async function world() {
     relayerAddress: async () => state.relayer,
     sealedFromChain: async () => state.onChain,
     connectWallet: async () => ({
-      address: owner.address, signTypedData: (d) => owner.signTypedData(d as never), advance: async () => {},
-      applyMove: async (m) => { direct.push(m); return []; },
+      address: owner.address, signTypedData: (d) => owner.signTypedData(d as never), write: async (_to, _abi, fn, args) => { if (fn === "applyMove") direct.push(args[0] as Move); return []; },
     }),
   };
   const game = new ChainGame(deps);
@@ -153,5 +155,12 @@ describe("chain game", () => {
     expect(direct).toHaveLength(1);
     expect(direct[0]).toMatchObject({ player: owner.address, sessionKey: owner.address, sig: "0x" });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("bounce reasons", () => {
+  it("names a raw selector and passes unknown text through", () => {
+    expect(bounceReason("0x203d82d8")).toContain("too late");
+    expect(bounceReason("could not send, try again")).toBe("could not send, try again");
   });
 });

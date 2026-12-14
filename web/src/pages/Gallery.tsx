@@ -3,6 +3,8 @@ import { scoreChain } from "../../../shared/src/score.ts";
 import { wordsFor } from "../game/dictionaries.ts";
 import { AWARDS, type Award, type PrintedChain } from "../game/types.ts";
 import { DrawingView } from "../draw/DrawingView.tsx";
+import { hitStreak } from "../game/streak.ts";
+import { shareCard } from "../ui/share.ts";
 import { Oops, Sheet, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
 
 const AWARD_NAMES: Record<Award, string> = { drift: "Best drift", save: "Best save", prompt: "Best prompt" };
@@ -65,8 +67,10 @@ export function Roll({ id }: { id: string }) {
   return (
     <>
       <h2>Roll {id}</h2>
+      <p><strong>Streak:</strong> {hitStreak(chain)} consecutive readings hit the prompt, counted from the start.</p>
+      <p><button className="ghost" onClick={() => run(() => shareCard(chain, spell(chain, chain.promptWords), spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])))}>Save share card</button></p>
       <p><a href={`#/verify/${id}`}>Verify this roll</a>{!me && " · connect under Account to vote"}</p>
-      <Sheet from={who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
+      <Sheet from={chain.house ? "the house" : who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
         <p className="received">{spell(chain, chain.promptWords)}</p>
         {votes(0, [AWARDS[2]!])}
       </Sheet>

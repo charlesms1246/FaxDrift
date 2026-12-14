@@ -3,21 +3,20 @@ import type { Turn } from "../game/types.ts";
 import { TurnView } from "../ui/TurnView.tsx";
 import { Connect, Oops, useAction, useGame, Wait } from "../ui/shared.tsx";
 
-const POOL = "0";
 const SWIPE = 80;
 
-function Stack() {
+function Stack({ pool }: { pool: string }) {
   const game = useGame();
   const { stage, error, run } = useAction();
   const [turn, setTurn] = useState<Turn | null>(null);
   const start = useRef<number | null>(null);
   const [drag, setDrag] = useState(0);
 
-  const next = () => run(async (p) => { setTurn(null); setTurn(await game.takeTurn(POOL, p)); });
+  const next = () => run(async (p) => { setTurn(null); setTurn(await game.takeTurn(pool, p)); });
   const skip = () => turn && run(async (p) => {
     await game.skipTurn(turn, p);
     setTurn(null);
-    setTurn(await game.takeTurn(POOL, p));
+    setTurn(await game.takeTurn(pool, p));
   });
   useEffect(() => { void next(); }, []);
 
@@ -45,4 +44,12 @@ function Stack() {
   );
 }
 
-export const Free = () => <Connect><Stack /></Connect>;
+export const Free = () => <Connect><Stack key="0" pool="0" /></Connect>;
+
+export const Daily = () => (
+  <>
+    <h2>Daily Roll</h2>
+    <p>Three turns per UTC day on shared chains that print after midnight UTC. A page you have not sent by then is lost. If you still hold a Free join page, it comes up first.</p>
+    <Connect><Stack key="1" pool="1" /></Connect>
+  </>
+);

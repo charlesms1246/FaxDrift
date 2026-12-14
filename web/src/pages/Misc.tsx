@@ -1,41 +1,29 @@
 import { DISCLAIMER } from "../config.ts";
-import { Connect, Locked, Oops, useAction, useGame, useLoad, who } from "../ui/shared.tsx";
+import { Locked } from "../ui/shared.tsx";
 
 export function Events() {
   return (
     <>
       <h2>Events</h2>
-      <Locked feature="events" title="Daily Roll">One shared pool a day, three turns each.</Locked>
-      <Locked feature="events" title="Time Trial">Short deadlines, speed bonus.</Locked>
-      <Locked feature="events" title="Streak">One long chain that survives while readers stay on target.</Locked>
-      <Locked feature="events" title="Team relay">Two teams, one prompt.</Locked>
-      <Locked feature="leaderboard" title="Leaderboard">Weekly seasons, ranks and badges.</Locked>
+      <Locked feature="daily" title="Daily Roll" open={<a className="event" href="#/daily"><h3>Daily Roll</h3><p>One shared pool a day, three turns each.</p></a>}>
+        One shared pool a day, three turns each.
+      </Locked>
+      <Locked feature="trial" title="Time Trial" open={<a className="event" href="#/host?preset=trial"><h3>Time Trial</h3><p>Host a room with 45-second rounds.</p></a>}>
+        Short deadlines.
+      </Locked>
+      <Locked feature="streak" title="Streak" open={<a className="event" href="#/gallery"><h3>Streak</h3><p>Every print shows how many readings in a row stayed on target from the start.</p></a>}>
+        How long a chain stays on target.
+      </Locked>
+      <Locked feature="leaderboard" title="Leaderboard" open={<a className="event" href="#/leaderboard"><h3>Leaderboard</h3><p>Weekly seasons and all-time points.</p></a>}>
+        Weekly seasons and ranks.
+      </Locked>
+      <Locked feature="teamRelay" title="Team relay" open={<a className="event" href="#/host?preset=teams"><h3>Team relay</h3><p>Two teams race the same hidden prompt.</p></a>}>
+        Two teams, one prompt.
+      </Locked>
+      <Locked feature="oddOneOut" title="Odd One Out">One drawing for everyone each round.</Locked>
     </>
   );
 }
-
-function Mine() {
-  const game = useGame();
-  const me = game.player()!;
-  const { run, error, stage } = useAction();
-  const score = useLoad(() => game.score(me), [me]);
-  const session = game.session();
-  return (
-    <section className="sheet">
-      <h2>Your line: {who(me, null)}</h2>
-      <p>Relay points {score.data?.relay ?? "…"} · Rarity points {score.data?.rarity ?? "…"}</p>
-      {session ? (
-        <>
-          <p>Play-only key {who(session.sessionKey, me)}, expires {new Date(session.expiry * 1000).toLocaleDateString()}.</p>
-          <button className="danger" disabled={!!stage} onClick={() => run(async () => { await game.revokeSession(); location.hash = "#/"; })}>Revoke this key</button>
-        </>
-      ) : <p>No play key on this device.</p>}
-      <Oops error={error} />
-      <Locked feature="ports" title="Linked apps">Play from a Discord Activity or a Notion page.</Locked>
-    </section>
-  );
-}
-export const Account = () => <Connect><Mine /></Connect>;
 
 export function About() {
   return (

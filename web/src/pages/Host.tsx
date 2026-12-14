@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
 import { encodeFilters, remember } from "../game/dictionaries.ts";
-import { Connect, Locked, Oops, useAction, useGame, Wait } from "../ui/shared.tsx";
+import { Connect, Locked, Oops, useAction, useGame, useUnlocked, Wait } from "../ui/shared.tsx";
 
 export const roomLink = (roomId: string, filters: string, secret: string) =>
   `#/room/${roomId}?d=${encodeURIComponent(filters)}&s=${secret}`;
@@ -9,17 +9,23 @@ export const roomLink = (roomId: string, filters: string, secret: string) =>
 const newSecret = () =>
   "0x" + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-function Form() {
+function Form({ preset }: { preset: string }) {
+  const trial = preset === "trial";
+  const canTeam = useUnlocked("teamRelay");
+  const [teams, setTeams] = useState(preset === "teams");
   const game = useGame();
   const { stage, error, run } = useAction();
   const [seats, setSeats] = useState(4);
-  const [drawSecs, setDraw] = useState(90);
+  const [drawSecs, setDraw] = useState(trial ? 45 : 90);
   const [readSecs, setRead] = useState(45);
   const [bots, setBots] = useState(true);
   const [isPrivate, setPrivate] = useState(false);
   const [level, setLevel] = useState<1 | 2>(2);
   const [packs, setPacks] = useState<Pack[]>([...PACKS]);
   const [custom, setCustom] = useState("");
+  const [staked, setStaked] = useState(false);
+  const [stake, setStake] = useState("1");
+  const canStake = useUnlocked("staked");
 
   const create = (e: FormEvent) => {
     e.preventDefault();
@@ -27,7 +33,10 @@ function Form() {
       const filters: DictionaryFilters = { packs, level, custom: custom.split(",").map(sanitizeWord).filter(Boolean) };
       const { hash } = remember(filters);
       const inviteSecret = isPrivate ? newSecret() : "";
-      const id = await game.createRoom({ seats, drawSecs, readSecs, botsAllowed: bots && !isPrivate, dictHash: hash, inviteSecret }, progress);
+      const settings = { seats, drawSecs, readSecs, botsAllowed: bots && !isPrivate && !staked, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret };
+      const id = staked && !teams && game.live
+        ? await game.live.createStakedRoom(settings, BigInt(Math.round(Number(stake) * 1_000_000)), progress)
+        : await game.createRoom(settings, progress);
       location.hash = roomLink(id, encodeFilters(filters), inviteSecret);
     });
   };
@@ -35,17 +44,19 @@ function Form() {
   if (stage) return <Wait stage={stage} />;
   return (
     <form className="sheet" onSubmit={create}>
-      <h2>Host a room</h2>
+      <h2>{trial ? "Host a Time Trial" : "Host a room"}</h2>
+      {trial && <p>Short rounds: 45 seconds to draw and to read.</p>}
+      {canTeam && <label className="check"><input type="checkbox" checked={teams} onChange={(e) => { setTeams(e.target.checked); if (e.target.checked) { setStaked(false); setSeats((n) => Math.max(4, n - (n % 4))); } }} />Team relay: two teams, one hidden prompt</label>}
       <label>Seats <output>{seats}</output>
-        <input type="range" min={4} max={12} value={seats} onChange={(e) => setSeats(+e.target.value)} />
+        <input type="range" min={4} max={12} step={teams ? 4 : 1} value={seats} onChange={(e) => setSeats(+e.target.value)} />
       </label>
       <label>Seconds to draw
         <input type="number" min={30} max={86400} required value={drawSecs} onChange={(e) => setDraw(+e.target.value)} />
       </label>
       <label>Seconds to read
-        <input type="number" min={20} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
+        <input type="number" min={45} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
       </label>
-      <label className="check"><input type="checkbox" checked={bots && !isPrivate} disabled={isPrivate} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
+      <label className="check"><input type="checkbox" checked={bots && !isPrivate && !staked} disabled={isPrivate || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
       <label className="check"><input type="checkbox" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
       <fieldset>
         <legend>Word packs</legend>
@@ -63,10 +74,26 @@ function Form() {
       </label>
       <button className="primary">Create room</button>
       <Oops error={error} />
-      <Locked feature="paidRooms" title="More than 5 rooms a day">Pay for extra rooms at cost in cUSDT.</Locked>
-      <Locked feature="staked" title="Staked room">Every seat stakes cUSDT; the best reader takes the pot.</Locked>
+      <Locked feature="paidRooms" title="More than 5 rooms a day"
+        open={<p>Five rooms per UTC day are free. After that your wallet pays the host fee in cUSDT before the room opens.</p>}>
+        Pay for extra rooms in cUSDT.
+      </Locked>
+      <Locked feature="staked" title="Staked room" open={canStake && !teams && (
+        <fieldset className="stake">
+          <legend>Staked room</legend>
+          <label className="check"><input type="checkbox" checked={staked} onChange={(e) => setStaked(e.target.checked)} />Every seat stakes cUSDT (no bots)</label>
+          {staked && (
+            <>
+              <label>Stake per seat<input type="number" min="0.01" max="1000000" step="0.01" required value={stake} onChange={(e) => setStake(e.target.value)} /></label>
+              <p className="warn">The highest relay score takes the pot; ties split it. Nothing stops one person holding several seats or players colluding. Only play with people you trust.</p>
+            </>
+          )}
+        </fieldset>
+      )}>
+        Every seat stakes cUSDT; the best relay score takes the pot.
+      </Locked>
     </form>
   );
 }
 
-export const Host = () => <Connect><Form /></Connect>;
+export const Host = ({ preset }: { preset: string }) => <Connect><Form key={preset} preset={preset} /></Connect>;

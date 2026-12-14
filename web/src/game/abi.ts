@@ -23,6 +23,15 @@ export const gameAbi = parseAbi([
   "function rarityScore(address player) view returns (uint256)",
   "function delegationExpiry(address player, address sessionKey) view returns (uint64)",
   "function advance(uint256 roomId)",
+  "function roomShape(uint256 roomId) view returns (bool teams, uint8 steps)",
+  "function roomRelay(uint256 roomId, address player) view returns (uint256)",
+  "function reward() view returns (address token, uint64 ratePerPoint, uint64 capPerCall)",
+  "function stakedRooms() view returns (address)",
+  "function roomStatus(uint256 roomId) view returns (bool active, bool staked, uint64 fee, bytes32 paid)",
+  "function rewardOwed(address player) view returns (uint256)",
+  "function payRoom(uint256 roomId)",
+  "function activateRoom(uint256 roomId, bytes cleartext, bytes proof)",
+  "function claimReward(address player)",
   "event RoomCreated(uint256 indexed roomId, address indexed creator)",
   "event ChainScored(uint256 indexed chainId)",
   "event Points(uint256 indexed chainId, address indexed player, uint32 relay, uint32 rarity)",
@@ -31,4 +40,32 @@ export const gameAbi = parseAbi([
 
 export const kmsAbi = parseAbi([
   "function verifyDecryptionEIP712KMSSignatures(bytes32[] handlesList, bytes decryptedResult, bytes decryptionProof) returns (bool)",
+]);
+
+export const stakedAbi = parseAbi([
+  "function create(bytes roomData, uint64 stake) returns (uint256)",
+  "function enter(uint256 roomId, bytes32 secret)",
+  "function confirm(uint256 roomId, address player, bytes cleartext, bytes proof)",
+  "function cancel(uint256 roomId)",
+  "function settle(uint256 roomId)",
+  "function claim(uint256 roomId, address player)",
+  "function tables(uint256 roomId) view returns (uint8 status, uint8 seats, uint8 seated, uint40 createdAt, uint40 filledAt, uint64 stake, bytes32 inviteHash)",
+  "function entries(uint256 roomId, address player) view returns (bytes32 paid, bytes32 secret)",
+  "function seated(uint256 roomId, address player) view returns (bool)",
+  "function owed(uint256 roomId, address player) view returns (uint256)",
+  "event StakedRoomCreated(uint256 indexed roomId, address indexed host, uint64 stake)",
+]);
+
+export const tokenAbi = parseAbi([
+  "function confidentialBalanceOf(address account) view returns (bytes32)",
+  "function isOperator(address holder, address spender) view returns (bool)",
+  "function setOperator(address operator, uint48 until)",
+  "function mint(address to, uint64 amount)",
+  "function underlying() view returns (address)",
+  "function wrap(address to, uint256 amount)",
+]);
+
+export const usdtAbi = parseAbi([
+  "function mint(address to, uint256 amount)",
+  "function approve(address spender, uint256 amount) returns (bool)",
 ]);

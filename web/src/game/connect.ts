@@ -86,9 +86,9 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
       const out = await sdk.encrypt({ values, contractAddress: contract, userAddress: user });
       return { handles: [...out.encryptedValues] as Hex[], inputProof: out.inputProof };
     },
-    async userDecrypt(handles) {
-      if (!(await sdk.permits.hasPermit([contract]))) await sdk.permits.grantPermit([contract]);
-      const out = await sdk.decryption.decryptValues(handles.map((h) => ({ encryptedValue: h, contractAddress: contract })));
+    async userDecrypt(handles, from = contract) {
+      if (!(await sdk.permits.hasPermit([from]))) await sdk.permits.grantPermit([from]);
+      const out = await sdk.decryption.decryptValues(handles.map((h) => ({ encryptedValue: h, contractAddress: from })));
       return handles.map((h) => toBig(out[h]));
     },
     async publicDecrypt(handles) {
@@ -126,12 +126,8 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
     return {
       address,
       signTypedData: (data) => client.signTypedData({ account, ...data } as never),
-      advance: async (roomId) => {
-        const hash = await client.writeContract({ account, chain: network.viem, address: contract, abi: gameAbi, functionName: "advance", args: [roomId] });
-        await publicClient.waitForTransactionReceipt({ hash });
-      },
-      applyMove: async (move) => {
-        const hash = await client.writeContract({ account, chain: network.viem, address: contract, abi: gameAbi, functionName: "applyMove", args: [move] });
+      write: async (to, abi, functionName, args) => {
+        const hash = await client.writeContract({ account, chain: network.viem, address: to, abi, functionName, args });
         const receipt = await publicClient.waitForTransactionReceipt({ hash });
         if (receipt.status !== "success") throw new Error("The transaction failed");
         return receipt.logs;
@@ -142,6 +138,8 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
   const deps: ChainDeps = {
     chainId: network.viem.id, contract, api, fhe, connectWallet, storage: localStorage,
     read: (functionName, args = []) => publicClient.readContract({ address: contract, abi: gameAbi, functionName, args } as never),
+    chainTime: async () => Number((await publicClient.getBlock()).timestamp),
+    readAt: (address, abi, functionName, args = []) => publicClient.readContract({ address, abi, functionName, args }),
     receiptLogs: async (hash) => {
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("The transaction failed");

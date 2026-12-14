@@ -9,6 +9,8 @@ export interface RoomSettings {
   drawSecs: number;
   readSecs: number;
   botsAllowed: boolean;
+  /** Two teams race the same hidden prompt; needs 4, 8 or 12 seats. */
+  teams?: boolean;
   dictHash: Address;
   /** Empty for a public room. */
   inviteSecret: string;
@@ -16,7 +18,13 @@ export interface RoomSettings {
 
 export interface Room {
   id: string;
+  creator: string;
   seats: number;
+  teams: boolean;
+  /** Pages per chain, prompt included; the room is finished when round reaches it. */
+  steps: number;
+  /** Relay totals of the even and the odd seats, once a team room has finished. */
+  teamScores: [number, number] | null;
   taken: string[];
   mySeat: number | null;
   round: number;
@@ -46,6 +54,8 @@ export interface PrintedChain {
   id: string;
   dictHash: Address;
   starter: string;
+  /** The prompt was dealt by the contract itself, as in team relay. */
+  house?: boolean;
   /** Pages in the chain, prompt included. */
   length: number;
   promptCard: number[];
@@ -59,9 +69,51 @@ export type Progress = (stage: string) => void;
 
 export interface Session { sessionKey: Address; expiry: number }
 
+export interface RoomStatus { active: boolean; staked: boolean; fee: bigint; paymentPending: boolean }
+export interface StakedTable {
+  stake: bigint;
+  open: boolean;
+  seated: boolean;
+  pending: boolean;
+  owed: bigint;
+  createdAt: number;
+}
+export interface Standing { player: string; relay: number; rarity: number; total: number; turns: number }
+export interface Board { season: number | "all"; current: number; rows: Standing[] }
+export interface PlayerStats { allTime: Standing; season: Standing; streak: number }
+export interface LinkRequest { id: string; sessionKey: Address; expiry: number }
+
+/** Features that need the chain and the relayer; absent on the practice line. */
+export interface Live {
+  roomStatus(roomId: string): Promise<RoomStatus>;
+  payRoom(roomId: string, progress: Progress): Promise<void>;
+
+  createStakedRoom(settings: RoomSettings, stake: bigint, progress: Progress): Promise<string>;
+  stakedTable(roomId: string): Promise<StakedTable>;
+  stake(roomId: string, inviteSecret: string, progress: Progress): Promise<void>;
+  settleStake(roomId: string, progress: Progress): Promise<void>;
+  claimStake(roomId: string, progress: Progress): Promise<void>;
+  cancelStake(roomId: string, progress: Progress): Promise<void>;
+
+  balance(progress: Progress): Promise<bigint>;
+  faucet(progress: Progress): Promise<void>;
+  rewardOwed(): Promise<bigint>;
+  claimReward(progress: Progress): Promise<void>;
+
+  leaderboard(season: "current" | "all"): Promise<Board>;
+  playerStats(player: Address): Promise<PlayerStats>;
+
+  /** Looks up a device's one-time code. Nothing is granted until authorizeLink is signed. */
+  claimLink(code: string): Promise<LinkRequest>;
+  authorizeLink(request: LinkRequest, progress: Progress): Promise<void>;
+  linkedKeys(): LinkRequest[];
+  revokeLink(sessionKey: Address, progress: Progress): Promise<void>;
+}
+
 /** Everything the screens know about the game. Backed by the chain, or by an in-memory fake. */
 export interface Game {
   readonly mode: "practice" | "chain";
+  readonly live: Live | null;
   player(): Address | null;
   connect(progress: Progress): Promise<Address>;
   session(): Session | null;

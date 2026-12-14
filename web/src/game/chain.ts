@@ -1,4 +1,4 @@
-import { bytesToHex, encodeAbiParameters, hexToBytes, keccak256, parseEventLogs, type Hex, type Log } from "viem";
+import { bytesToHex, encodeAbiParameters, hexToBytes, keccak256, parseEventLogs, toFunctionSelector, type Abi, type Hex, type Log } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   Award as AwardId, buildReal, delegateTypes, eip712Domain, MoveKind, moveMessage, moveTypes, packWords,
@@ -8,6 +8,7 @@ import { open, seal } from "../../../shared/src/seal.ts";
 import { scoreChain, type Points } from "../../../shared/src/score.ts";
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../../shared/src/strokes.ts";
 import { gameAbi } from "./abi.ts";
+import { LiveChain, roomData } from "./live.ts";
 import type { RelayerApi } from "./relayer.ts";
 import type {
   Address, Award, Check, Game, PrintedChain, PrintedDrawing, Progress, Room, RoomSettings, Session, Tally, Turn,
@@ -29,16 +30,15 @@ export type FheInput =
 export interface Fhe {
   /** `user` is whoever will send the transaction: the input proof is bound to it. */
   encrypt(values: FheInput[], user: Address): Promise<{ handles: Hex[]; inputProof: Hex }>;
-  userDecrypt(handles: Hex[]): Promise<bigint[]>;
+  userDecrypt(handles: Hex[], contract?: Address): Promise<bigint[]>;
   publicDecrypt(handles: Hex[]): Promise<{ values: bigint[]; encoded: Hex; proof: Hex }>;
 }
 
 export interface Wallet {
   address: Address;
   signTypedData(data: Record<string, unknown>): Promise<Hex>;
-  advance(roomId: bigint): Promise<void>;
-  /** Send one move from the player's own wallet, paying gas; used when the relayer is unreachable. */
-  applyMove(move: Move): Promise<Log[]>;
+  /** Send a transaction from the player's own wallet, paying gas, and return its logs. */
+  write(address: Address, abi: Abi, functionName: string, args: readonly unknown[]): Promise<Log[]>;
 }
 
 export interface ChainDeps {
@@ -47,7 +47,11 @@ export interface ChainDeps {
   api: RelayerApi;
   fhe: Fhe;
   read(functionName: string, args?: readonly unknown[]): Promise<unknown>;
+  /** Reads from a contract other than the game, such as the token or the stake escrow. */
+  readAt(address: Address, abi: Abi, functionName: string, args?: readonly unknown[]): Promise<unknown>;
   receiptLogs(hash: Hex): Promise<Log[]>;
+  /** Timestamp of the latest block, in seconds. */
+  chainTime(): Promise<number>;
   verifyKms(handles: Hex[], encoded: Hex, proof: Hex): Promise<boolean>;
   connectWallet(): Promise<Wallet>;
   /** The address that will relay moves, or null while the relayer cannot be reached. */
@@ -61,7 +65,7 @@ export interface ChainDeps {
 }
 
 interface RoomView {
-  seats: number; joined: number; round: number; deadline: bigint; dictHash: Address;
+  creator: Address; seats: number; joined: number; round: number; deadline: bigint; dictHash: Address;
 }
 interface ChainView { length: number; printed: boolean; settled: boolean; dictHash: Address }
 interface PageView {
@@ -69,6 +73,22 @@ interface PageView {
 }
 interface StoredSession { key: Hex; expiry: number }
 
+const REASONS: Record<string, string> = {
+  TurnLimit: "you have used all of today's turns here",
+  DayOver: "that day's roll has closed",
+  HasHold: "you are already holding a page",
+  NoHold: "your hold on that page expired",
+  RoomInactive: "the host has not paid for this room yet",
+  RoomFull: "the room is full",
+  BadInvite: "that invite is not valid",
+  WrongStep: "the round has moved on",
+  Expired: "the move arrived too late; check your device clock and try again",
+};
+/** The relayer may report a contract error by name or by its 4-byte selector. */
+export function bounceReason(error: string): string {
+  const name = Object.keys(REASONS).find((n) => n === error || error.includes(toFunctionSelector(`${n}()`)));
+  return name ? REASONS[name]! : error;
+}
 const slotsOf = (mask: number) => [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => (mask >> i) & 1);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const id = (text: string) => {
@@ -82,7 +102,11 @@ export class ChainGame implements Game {
   private turns = new Map<string, Turn>();
   private printed = new Map<string, PrintedChain>();
 
-  constructor(private readonly deps: ChainDeps) {}
+  readonly live: LiveChain;
+
+  constructor(private readonly deps: ChainDeps) {
+    this.live = new LiveChain(deps, () => this.need(), () => this.domain());
+  }
 
   player() { return this.wallet?.address ?? null; }
 
@@ -121,18 +145,8 @@ export class ChainGame implements Game {
   }
 
   async createRoom(settings: RoomSettings, progress: Progress): Promise<string> {
-    const data = encodeAbiParameters(
-      [{ type: "tuple", components: [
-        { name: "seats", type: "uint8" }, { name: "drawSecs", type: "uint32" }, { name: "readSecs", type: "uint32" },
-        { name: "dictHash", type: "bytes32" }, { name: "inviteHash", type: "bytes32" }, { name: "botsAllowed", type: "bool" },
-      ] }],
-      [{
-        seats: settings.seats, drawSecs: settings.drawSecs, readSecs: settings.readSecs, dictHash: settings.dictHash,
-        inviteHash: settings.inviteSecret ? keccak256(settings.inviteSecret as Hex) : ZERO32,
-        botsAllowed: settings.botsAllowed,
-      }],
-    );
-    const logs = await this.send(MoveKind.CreateRoom, 0n, 0, progress, { data });
+    const data = roomData(settings);
+    const logs = await this.send(settings.teams ? MoveKind.CreateTeamRoom : MoveKind.CreateRoom, 0n, 0, progress, { data });
     const mine = parseEventLogs({ abi: gameAbi, eventName: "RoomCreated", logs })
       .filter((l) => same(l.address, this.deps.contract) && same(l.args.creator, this.need().address));
     const roomId = mine.at(-1)?.args.roomId;
@@ -147,18 +161,25 @@ export class ChainGame implements Game {
 
   async room(roomId: string): Promise<Room> {
     const n = id(roomId);
-    const [view, taken, chains] = await Promise.all([
+    const [view, taken, chains, [teams, steps]] = await Promise.all([
       this.deps.read("room", [n]) as Promise<RoomView>,
       this.deps.read("seatsOf", [n]) as Promise<Address[]>,
       this.deps.read("chainsOf", [n]) as Promise<bigint[]>,
+      this.deps.read("roomShape", [n]) as Promise<[boolean, number]>,
     ]);
     if (!view.seats) throw new Error("No such room");
     const me = this.player();
     const seat = me ? taken.findIndex((p) => same(p, me)) : -1;
     const started = view.joined === view.seats;
+    const finished = started && view.round >= steps;
+    let teamScores: [number, number] | null = null;
+    if (teams && finished) {
+      const relay = await Promise.all(taken.map((p) => this.deps.read("roomRelay", [n, p])));
+      teamScores = [0, 1].map((t) => relay.reduce<number>((sum, v, seat) => sum + (seat % 2 === t ? Number(v) : 0), 0)) as [number, number];
+    }
     return {
-      id: roomId, seats: view.seats, taken: [...taken], mySeat: seat < 0 ? null : seat, round: view.round,
-      started, finished: started && view.round >= view.seats, deadline: Number(view.deadline) * 1000,
+      teams, steps, teamScores, id: roomId, creator: view.creator, seats: view.seats, taken: [...taken], mySeat: seat < 0 ? null : seat, round: view.round,
+      started, finished, deadline: Number(view.deadline) * 1000,
       dictHash: view.dictHash, chainIds: chains.map(String),
     };
   }
@@ -166,14 +187,16 @@ export class ChainGame implements Game {
   async roomTurn(roomId: string): Promise<Turn | null> {
     const room = await this.room(roomId);
     if (room.mySeat === null || !room.started || room.finished) return null;
-    const chainId = room.chainIds[(room.mySeat - room.round + room.seats) % room.seats];
+    // Team rooms: seat 2(s - 1) + t plays step s of team t. Classic: seat (c + s) % seats plays chain c.
+    if (room.teams && Math.floor(room.mySeat / 2) !== room.round - 1) return null;
+    const chainId = room.chainIds[room.teams ? room.mySeat % 2 : (room.mySeat - room.round + room.seats) % room.seats];
     if (chainId === undefined) return null;
     if ((await this.page(BigInt(chainId), room.round)).submitted) return null;
     return this.turn(chainId, room.round, room.deadline);
   }
 
   async advance(roomId: string) {
-    await this.need().advance(id(roomId));
+    await this.need().write(this.deps.contract, gameAbi, "advance", [id(roomId)]);
   }
 
   async takeTurn(poolId: string, progress: Progress): Promise<Turn> {
@@ -385,12 +408,13 @@ export class ChainGame implements Game {
     const unsigned: Omit<Move, "sig"> = {
       player: wallet.address, sessionKey: account?.address ?? wallet.address,
       nonce: crypto.getRandomValues(new BigUint64Array(1))[0]!,
-      deadline: BigInt(Math.floor(Date.now() / 1000) + MOVE_SECS),
+      // The contract judges expiry by block time, which a slow device clock can trail.
+      deadline: BigInt(Math.max(Math.floor(Date.now() / 1000), await this.deps.chainTime().catch(() => 0)) + MOVE_SECS),
       kind, target, step, data: "0x", handles: [], inputProof: "0x", sealedDrawing: "0x", ...body,
     };
     if (!account) {
       progress("The relayer is down: sending from your wallet, you pay the gas");
-      return wallet.applyMove({ ...unsigned, sig: "0x" });
+      return wallet.write(this.deps.contract, gameAbi, "applyMove", [{ ...unsigned, sig: "0x" }]);
     }
     const sig = await account.signTypedData({
       domain: this.domain(), types: moveTypes, primaryType: "Move", message: moveMessage(unsigned),
@@ -399,7 +423,7 @@ export class ChainGame implements Game {
     const moveId = await this.deps.api.move({ ...unsigned, sig });
     for (let waited = 0; waited < MOVE_SECS * 1000; waited += this.deps.pollMs ?? 1500) {
       const status = await this.deps.api.status(moveId);
-      if (status.status === "failed") throw new Error(`The fax bounced: ${String(status.error ?? "rejected")}`);
+      if (status.status === "failed") throw new Error(`The fax bounced: ${bounceReason(String(status.error ?? "rejected"))}`);
       if (status.status === "applied" && status.txHash) return this.deps.receiptLogs(status.txHash);
       progress(status.status === "sent" ? "Transmitting on-chain" : "In the queue");
       await new Promise((r) => setTimeout(r, this.deps.pollMs ?? 1500));
@@ -508,7 +532,7 @@ export class ChainGame implements Game {
       drawings.push({ step, drawer: page.author, card: cardOf(page.card), strokes, readings });
     }
     const chain: PrintedChain = {
-      id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "",
+      id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "", house: same(first.author, this.deps.contract),
       promptCard: cardOf(first.card), promptWords: unpackWords(clear(first.words)), drawings,
     };
     return { chain, decrypted, masks, settled: view.settled, sealedOk };

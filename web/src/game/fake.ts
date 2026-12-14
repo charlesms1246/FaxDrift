@@ -31,6 +31,7 @@ interface FakeRoom { settings: RoomSettings; taken: string[]; round: number; dea
 
 export class FakeGame implements Game {
   readonly mode = "practice" as const;
+  readonly live = null;
   private me: Address | null = null;
   private rooms: FakeRoom[] = [];
   private chains: Chain[] = [];
@@ -81,7 +82,7 @@ export class FakeGame implements Game {
     const r = this.fakeRoom(roomId);
     const seat = this.me ? r.taken.indexOf(this.me) : -1;
     return {
-      id: roomId, seats: r.settings.seats, taken: [...r.taken], mySeat: seat < 0 ? null : seat,
+      id: roomId, creator: ME, teams: false, steps: r.settings.seats, teamScores: null, seats: r.settings.seats, taken: [...r.taken], mySeat: seat < 0 ? null : seat,
       round: r.round, started: r.chains.length > 0, finished: r.chains.length > 0 && r.round >= r.settings.seats,
       deadline: r.deadline, dictHash: r.settings.dictHash, chainIds: r.chains.map((c) => c.id),
     };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FEATURES, type Feature } from "../config.ts";
+import { FEATURES, LIVE_ONLY, type Feature } from "../config.ts";
 import type { Game } from "../game/types.ts";
 import { createContext, useContext } from "react";
 
@@ -62,13 +62,19 @@ export function Sheet({ from, to, page, children }: { from: string; to: string; 
   );
 }
 
-export function Locked({ feature, title, children }: { feature: Feature; title: string; children: ReactNode }) {
-  if (FEATURES[feature]) return null;
+export function useUnlocked(feature: Feature): boolean {
+  const game = useGame();
+  return FEATURES[feature] && (!LIVE_ONLY.has(feature) || game.live !== null);
+}
+
+/** Shows the feature when it works here, otherwise a locked card that cannot be opened. */
+export function Locked({ feature, title, children, open }: { feature: Feature; title: string; children: ReactNode; open?: ReactNode }) {
+  if (useUnlocked(feature)) return <>{open}</>;
   return (
     <div className="locked" aria-disabled="true">
       <h3>🔒 {title}</h3>
       <p>{children}</p>
-      <span className="stamp">coming soon</span>
+      <span className="stamp">{FEATURES[feature] ? "on the live line" : "coming soon"}</span>
     </div>
   );
 }
@@ -93,4 +99,7 @@ export function Connect({ children }: { children: ReactNode }) {
 }
 
 export const who = (address: string, me: string | null) =>
-  !address ? "nobody" : address === me ? "you" : `${address.slice(0, 6)}…${address.slice(-4)}`;
+  !address || /^0x0{40}$/.test(address) ? "nobody" : address === me ? "you" : `${address.slice(0, 6)}…${address.slice(-4)}`;
+
+/** Token amounts have six decimals. */
+export const money = (units: bigint) => `${units / 1_000_000n}.${String(units % 1_000_000n).padStart(6, "0").slice(0, 2)} cUSDT`;

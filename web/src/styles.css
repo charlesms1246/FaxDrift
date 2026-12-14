@@ -83,3 +83,9 @@ nav a { flex: 1; max-width: 7rem; text-align: center; padding: .9rem .25rem; tex
 nav a[aria-current="page"] { box-shadow: inset 0 3px 0 var(--stamp); font-weight: 700; }
 footer { font-size: .7rem; color: #b7ae9e; text-align: center; padding: 1.5rem 0; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.event { display: block; background: var(--paper); color: var(--ink); padding: .75rem 1rem; margin-bottom: .75rem; text-decoration: none; }
+.event h3, .event p { margin: 0 0 .25rem; }
+.warn { border-left: 4px solid var(--stamp); padding-left: .6rem; margin: 0; font-size: .85rem; }
+fieldset.stake { display: flex; flex-direction: column; gap: .5rem; }
+.panel { display: flex; flex-direction: column; gap: .6rem; }
+code { word-break: break-all; }
