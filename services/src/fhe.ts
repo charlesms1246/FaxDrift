@@ -6,6 +6,7 @@ import { node } from "@zama-fhe/sdk/node";
 import { createConfig } from "@zama-fhe/sdk/viem";
 import type { Hex, PublicClient, WalletClient } from "viem";
 import { localFheChain } from "../../shared/src/localchain.ts";
+import { withTimeout } from "./loop.ts";
 
 export type EncryptValue =
   | { type: "eaddress"; value: Hex }
@@ -31,7 +32,7 @@ export function createFhe(opts: { publicClient: PublicClient; walletClient: Wall
   };
   // Retry on the next call if setting up fails.
   const sdk = () => (ready ??= connect().catch((e) => { ready = undefined; throw e; }));
-  return {
+  const client: Fhe = {
     async encrypt(values, userAddress) {
       const r = await (await sdk()).encrypt({ values, contractAddress: opts.contract, userAddress });
       return { handles: [...r.encryptedValues] as Hex[], inputProof: r.inputProof };
@@ -46,5 +47,16 @@ export function createFhe(opts: { publicClient: PublicClient; walletClient: Wall
       const r = await (await sdk()).decryption.decryptPublicValues(handles);
       return { cleartexts: r.abiEncodedClearValues, proof: r.decryptionProof };
     },
+  };
+  // The SDK talks to remote services that can leave a request unanswered.
+  const limit = <T>(label: string, work: Promise<T>) =>
+    withTimeout(90_000, label, work).catch((e) => {
+      ready = undefined;
+      throw e;
+    });
+  return {
+    encrypt: (values, userAddress) => limit("encrypt", client.encrypt(values, userAddress)),
+    decrypt: (handles) => limit("decrypt", client.decrypt(handles)),
+    publicDecrypt: (handles) => limit("public decrypt", client.publicDecrypt(handles)),
   };
 }
