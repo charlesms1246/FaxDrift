@@ -1,0 +1,84 @@
+/**
+ * Moves finished work forward: advances late rounds, prints finished chains and finalizes them.
+ * Every action is permissionless on-chain, so this holds no special authority.
+ */
+import type { Hex } from "viem";
+import type { GameReader } from "./chain.ts";
+
+export interface KeeperDeps {
+  game: GameReader;
+  write(functionName: "advance" | "printChain" | "finalize", args: readonly unknown[]): Promise<void>;
+  publicDecrypt(handles: Hex[]): Promise<{ cleartexts: Hex; proof: Hex }>;
+  now?: () => number;
+  /** Chains per finalize transaction. */
+  batch?: number;
+}
+
+export class Keeper {
+  private deps: KeeperDeps;
+  private doneRooms = new Set<bigint>();
+  private doneChains = new Set<bigint>();
+  private busy = false;
+
+  constructor(deps: KeeperDeps) {
+    this.deps = deps;
+  }
+
+  private async attempt(label: string, fn: () => Promise<void>) {
+    try {
+      await fn();
+    } catch (e) {
+      console.error(`keeper: ${label} failed:`, (e as { shortMessage?: string }).shortMessage ?? e);
+    }
+  }
+
+  async tick(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      await this.advanceRooms();
+      await this.settleChains();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async advanceRooms() {
+    const { game, write } = this.deps;
+    const now = BigInt(Math.floor((this.deps.now?.() ?? Date.now()) / 1000));
+    const count = await game.roomCount();
+    for (let id = 1n; id <= count; id++) {
+      if (this.doneRooms.has(id)) continue;
+      await this.attempt(`room ${id}`, async () => {
+        const room = await game.room(id);
+        if (room.joined < room.seats) return;
+        if (room.round >= room.seats) this.doneRooms.add(id);
+        else if (now > room.deadline) await write("advance", [id]);
+      });
+    }
+  }
+
+  private async settleChains() {
+    const { game, write, publicDecrypt, batch = 4 } = this.deps;
+    const count = await game.chainCount();
+    const ready: { id: bigint; cleartexts: Hex; proof: Hex }[] = [];
+    for (let id = 1n; id <= count && ready.length < batch; id++) {
+      if (this.doneChains.has(id)) continue;
+      await this.attempt(`chain ${id}`, async () => {
+        const chain = await game.chain(id);
+        if (chain.settled) { this.doneChains.add(id); return; }
+        if (!chain.printed) {
+          if (await game.printable(id)) await write("printChain", [id]);
+          return;
+        }
+        const handles = [...(await game.handlesOf(id))];
+        ready.push({ id, ...(await publicDecrypt(handles)) });
+      });
+    }
+    if (!ready.length) return;
+    await this.attempt(`finalize ${ready.map((r) => r.id).join(",")}`, async () => {
+      await write("finalize", [ready.map((r) => r.id), ready.map((r) => r.cleartexts), ready.map((r) => r.proof)]);
+      for (const r of ready) this.doneChains.add(r.id);
+    });
+  }
+}

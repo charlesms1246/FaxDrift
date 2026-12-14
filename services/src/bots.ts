@@ -1,0 +1,181 @@
+/**
+ * Rule-based bots. A bot is an ordinary player: it signs moves with its own key and they travel
+ * through the relayer like anyone else's. It can only read what the contract allows its seat to read.
+ */
+import { keccak256, type Hex, type LocalAccount } from "viem";
+import { buildReal, eip712Domain, MoveKind, moveMessage, moveTypes, packWords, unpackCard, unpackWords, type Move } from "../../shared/src/codec.ts";
+import { encodeStrokes, type Stroke } from "../../shared/src/strokes.ts";
+import { seal } from "../../shared/src/seal.ts";
+import type { GameReader } from "./chain.ts";
+import type { Fhe } from "./fhe.ts";
+
+const ZERO = `0x${"00".repeat(32)}`;
+
+export interface Bot { account: LocalAccount; fhe: Fhe }
+
+export interface BotDeps {
+  game: GameReader;
+  bots: Bot[];
+  relayer: Hex;
+  contract: Hex;
+  chainId: number;
+  submit(move: Move): Promise<unknown>;
+  /** Stores sealed bytes so bots and players can fetch them by hash. */
+  drawing(sealedHash: Hex): Promise<Hex | null>;
+  doodle(word: number): Stroke[];
+  /** How long a public room waits for humans before a bot takes a free seat. */
+  joinAfterMs?: number;
+  now?: () => number;
+}
+
+/** Deterministic fallback art so a bot can always draw something. */
+export function scribble(seed: number): Stroke[] {
+  let s = (seed % 2147483646) + 1;
+  const rand = (lo: number, hi: number) => lo + ((s = (s * 48271) % 2147483647) % (hi - lo));
+  return Array.from({ length: 4 }, () => {
+    const cx = rand(120, 392), cy = rand(120, 392), r = rand(30, 100);
+    const sides = rand(3, 9);
+    const points = Array.from({ length: sides + 1 }, (_, i) => {
+      const a = (i % sides) * ((2 * Math.PI) / sides);
+      return [Math.round(cx + r * Math.cos(a)), Math.round(cy + r * Math.sin(a))] as [number, number];
+    });
+    return { color: 0, size: 0 as const, erase: false, points };
+  });
+}
+
+const pick = <T>(list: T[], n: number): T[] => {
+  const pool = [...list];
+  const out: T[] = [];
+  while (out.length < n && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]!);
+  return out;
+};
+
+export class BotRunner {
+  private deps: BotDeps;
+  private busy = false;
+  private waiting = new Map<bigint, number>();
+  private sent = new Map<string, number>();
+
+  constructor(deps: BotDeps) {
+    this.deps = deps;
+  }
+
+  async tick(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      const count = await this.deps.game.roomCount();
+      for (let id = 1n; id <= count; id++) {
+        try {
+          await this.room(id);
+        } catch (e) {
+          console.error(`bots: room ${id} failed:`, (e as { shortMessage?: string }).shortMessage ?? e);
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private now() {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Avoid repeating a move while an earlier copy is still on its way. */
+  private once(key: string): boolean {
+    const at = this.sent.get(key);
+    if (at !== undefined && this.now() - at < 60_000) return false;
+    this.sent.set(key, this.now());
+    if (this.sent.size > 5000) this.sent.delete(this.sent.keys().next().value!);
+    return true;
+  }
+
+  private async room(id: bigint) {
+    const { game, bots } = this.deps;
+    const room = await game.room(id);
+    if (room.round >= room.seats) return;
+    const seats = (await game.seatsOf(id)).map((a) => a.toLowerCase());
+    if (room.joined < room.seats) return this.fill(id, room.botsAllowed && room.inviteHash === ZERO, seats);
+    const chains = await game.chainsOf(id);
+    const n = room.seats;
+    for (const bot of bots) {
+      const seat = seats.indexOf(bot.account.address.toLowerCase());
+      if (seat < 0) continue;
+      const chainId = chains[(((seat - room.round) % n) + n) % n]!;
+      const page = await game.page(chainId, room.round);
+      if (page.submitted || !this.once(`${bot.account.address}:${chainId}:${room.round}`)) continue;
+      await this.turn(bot, chainId, room.round);
+    }
+  }
+
+  private async fill(id: bigint, open: boolean, seats: string[]) {
+    // Only join rooms where a person is already waiting.
+    const botSet = new Set(this.deps.bots.map((b) => b.account.address.toLowerCase()));
+    if (!open || !seats.some((s) => !botSet.has(s))) return;
+    const since = this.waiting.get(id) ?? this.now();
+    this.waiting.set(id, since);
+    if (this.now() - since < (this.deps.joinAfterMs ?? 30_000)) return;
+    const bot = this.deps.bots.find((b) => !seats.includes(b.account.address.toLowerCase()));
+    if (bot && this.once(`join:${id}:${seats.length}`)) {
+      await this.send(bot, MoveKind.JoinRoom, id, 0, { data: ZERO as Hex });
+    }
+  }
+
+  private async turn(bot: Bot, chainId: bigint, step: number) {
+    const { game, relayer } = this.deps;
+    const owner = { type: "eaddress", value: bot.account.address } as const;
+
+    if (step === 0) {
+      const own = await game.page(chainId, 0);
+      const [card] = await bot.fhe.decrypt([own.card]);
+      const words = packWords(pick(unpackCard(card!), 2));
+      const input = await bot.fhe.encrypt([owner, { type: "euint64", value: words }], relayer);
+      return this.send(bot, MoveKind.SubmitWords, chainId, step, input);
+    }
+
+    const prev = await game.page(chainId, step - 1);
+    if (step % 2 === 1) {
+      const own = await game.page(chainId, step);
+      let words: number[] = [];
+      let mask = 0n;
+      if (prev.submitted) {
+        const [w, m] = await bot.fhe.decrypt([prev.words, own.slotMask]);
+        words = unpackWords(w!);
+        mask = m!;
+      }
+      const { key, sealed } = await seal(encodeStrokes(words.length ? words.flatMap((w) => this.deps.doodle(w)) : scribble(Number(chainId) * 31 + step)));
+      // With no mask (blank page before) the contract ignores the real words.
+      const real = mask === 0n ? 0n : buildReal(Number(mask), words);
+      const input = await bot.fhe.encrypt([owner, { type: "euint128", value: key }, { type: "euint128", value: real }], relayer);
+      const sealedDrawing = `0x${Buffer.from(sealed).toString("hex")}` as Hex;
+      return this.send(bot, MoveKind.SubmitDrawing, chainId, step, { ...input, sealedDrawing });
+    }
+
+    let words: number[] = [];
+    if (prev.submitted) {
+      const [card] = await bot.fhe.decrypt([prev.card]);
+      // Fetch the drawing as a player would, and refuse bytes that do not match the chain.
+      const sealed = await this.deps.drawing(prev.sealedHash);
+      if (sealed && keccak256(sealed) !== prev.sealedHash) throw new Error("drawing does not match its hash");
+      words = pick(unpackCard(card!), 1 + Math.floor(Math.random() * 3));
+    }
+    const input = await bot.fhe.encrypt([owner, { type: "euint64", value: packWords(words) }], relayer);
+    return this.send(bot, MoveKind.SubmitWords, chainId, step, input);
+  }
+
+  private async send(bot: Bot, kind: number, target: bigint, step: number, parts: Partial<Move>) {
+    const move = {
+      player: bot.account.address, sessionKey: bot.account.address,
+      nonce: crypto.getRandomValues(new BigUint64Array(1))[0]!,
+      deadline: BigInt(Math.floor(this.now() / 1000) + 600),
+      kind, target, step,
+      data: "0x" as Hex, handles: [] as Hex[], inputProof: "0x" as Hex, sealedDrawing: "0x" as Hex,
+      ...parts,
+    };
+    const sig = await bot.account.signTypedData({
+      domain: eip712Domain(this.deps.chainId, this.deps.contract),
+      types: moveTypes, primaryType: "Move", message: moveMessage(move),
+    });
+    await this.deps.submit({ ...move, sig });
+  }
+}

@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@zama-fhe/sdk": "3.9.2",
     "fflate": "^0.8.4",
     "viem": "^2.58.13"
   },
