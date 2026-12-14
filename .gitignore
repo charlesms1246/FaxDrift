@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+artifacts/
+cache/
+types/
+coverage/
+fhevmTemp/
+data/
+.env
+.env.*
+!.env.example
+*.key
+*.md
+claude-docs/
+.DS_Store
