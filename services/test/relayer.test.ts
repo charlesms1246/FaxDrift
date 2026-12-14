@@ -1,0 +1,151 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { encodeAbiParameters, encodeEventTopics } from "viem";
+import { eip712Domain, moveMessage, moveTypes, type Move } from "../../shared/src/codec.ts";
+import { moveAbi } from "../src/abi.ts";
+import { createRelayerServer } from "../src/http.ts";
+import { Budget, RateLimit } from "../src/limits.ts";
+import { BadRequest, move as parseMove } from "../src/parse.ts";
+import { Relayer } from "../src/relayer.ts";
+import { BlobStore, Reports } from "../src/store.ts";
+import { Votes } from "../src/votes.ts";
+
+const contract = "0x1111111111111111111111111111111111111111";
+const chainId = 31337;
+const session = privateKeyToAccount(generatePrivateKey());
+const player = privateKeyToAccount(generatePrivateKey()).address;
+const account = privateKeyToAccount(generatePrivateKey());
+const future = () => BigInt(Math.floor(Date.now() / 1000) + 300);
+
+async function signed(over: Partial<Move> = {}): Promise<Move> {
+  const m = {
+    player, sessionKey: session.address, nonce: 1n, deadline: future(), kind: 2, target: 1n, step: 0,
+    data: "0x" as const, handles: [], inputProof: "0x" as const, sealedDrawing: "0x" as const, ...over,
+  };
+  const sig = await session.signTypedData({
+    domain: eip712Domain(chainId, contract), types: moveTypes, primaryType: "Move", message: moveMessage(m),
+  });
+  return { ...m, sig };
+}
+
+const sent: bigint[][] = [];
+let rejectNonce = -1n;
+const publicClient = {
+  simulateContract: async ({ args }: { args: [Move] }) => {
+    if (args[0].nonce === rejectNonce) throw Object.assign(new Error("boom"), {});
+  },
+  estimateContractGas: async () => 1_000_000n,
+  estimateFeesPerGas: async () => ({ maxFeePerGas: 10n }),
+  waitForTransactionReceipt: async () => ({
+    status: "success", gasUsed: 900_000n, effectiveGasPrice: 10n,
+    logs: sent.at(-1)!.map((nonce, i) => ({
+      address: contract,
+      topics: encodeEventTopics({ abi: moveAbi, eventName: "MoveResult" }),
+      data: encodeAbiParameters(
+        [{ type: "uint256" }, { type: "address" }, { type: "uint64" }, { type: "bool" }, { type: "bytes4" }],
+        [BigInt(i), player, nonce, nonce !== 99n, "0x00000000"],
+      ),
+    })),
+  }),
+  readContract: async () => future(),
+};
+const walletClient = {
+  account,
+  writeContract: async ({ args }: { args: [Move[]] }) => {
+    sent.push(args[0].map((m) => m.nonce));
+    return `0x${"ab".repeat(32)}`;
+  },
+};
+
+let dir: string, server: Server, base: string, relayer: Relayer;
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), "fd-"));
+  const budget = new Budget(10n ** 18n);
+  const blobs = new BlobStore(join(dir, "blobs"));
+  relayer = new Relayer({ contract, chainId, publicClient: publicClient as never, walletClient: walletClient as never, budget, blobs });
+  server = createRelayerServer({
+    relayer, blobs, budget, reports: new Reports(join(dir, "r.jsonl")), votes: new Votes(join(dir, "v.jsonl")),
+    publicClient: publicClient as never, walletClient: walletClient as never, contract, chainId,
+    publicRpcUrl: "http://rpc.invalid", allowedOrigins: ["http://app.test"], trustProxy: false,
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => server.close());
+
+const post = (path: string, body: unknown) =>
+  fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("forged, tampered and expired moves never enter the queue", async () => {
+  const good = await signed();
+  await assert.rejects(relayer.enqueue({ ...good, target: 2n }), BadRequest);
+  await assert.rejects(relayer.enqueue({ ...good, sessionKey: player }), BadRequest);
+  await assert.rejects(relayer.enqueue(await signed({ deadline: 1n })), BadRequest);
+});
+
+test("a batch of 12 goes out as one transaction and each move gets its own result", async () => {
+  const ids = await Promise.all([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n, 99n].map(async (nonce) => relayer.enqueue(await signed({ nonce }))));
+  await assert.rejects(relayer.enqueue(await signed({ nonce: 1n })), /already queued/);
+  await relayer.flush();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.length, 12);
+  assert.equal(relayer.status(ids[0]!)!.status, "applied");
+  assert.equal(relayer.status(ids[11]!)!.status, "failed");
+});
+
+test("drawing moves are capped per batch", async () => {
+  sent.length = 0;
+  for (let n = 0n; n < 6n; n++) await relayer.enqueue(await signed({ nonce: 100n + n, kind: 6 }));
+  await relayer.flush();
+  await relayer.flush();
+  assert.deepEqual(sent.map((s) => s.length), [4, 2]);
+});
+
+test("a simulation that errors unexpectedly fails the batch without sending", async () => {
+  sent.length = 0;
+  rejectNonce = 500n;
+  const id = await relayer.enqueue(await signed({ nonce: 500n }));
+  await relayer.flush();
+  assert.equal(relayer.status(id)!.status, "failed");
+  assert.equal(sent.length, 0);
+});
+
+test("HTTP surface rejects junk and serves only known routes", async () => {
+  assert.equal((await post("/v1/moves", { move: { player: "nope" } })).status, 400);
+  assert.equal((await post("/v1/moves", "x".repeat(40_000))).status, 400);
+  assert.equal((await fetch(base + "/v1/blobs/..%2F..%2Fetc%2Fpasswd")).status, 404);
+  assert.equal((await fetch(base + "/v1/nothing")).status, 404);
+  const cfg = await fetch(base + "/v1/config", { headers: { origin: "http://evil.test" } });
+  assert.equal(cfg.headers.get("access-control-allow-origin"), null);
+});
+
+test("a page hides only after three distinct reporters", () => {
+  const r = new Reports(join(dir, "r2.jsonl"));
+  return (async () => {
+    await r.add("1:1", "a", "x");
+    await r.add("1:1", "a", "x");
+    await r.add("1:1", "b", "x");
+    assert.deepEqual(r.hidden(), []);
+    await r.add("1:1", "c", "x");
+    assert.deepEqual(r.hidden(), ["1:1"]);
+  })();
+});
+
+test("parsers and limits", async () => {
+  const m = await signed();
+  const wire = JSON.parse(JSON.stringify(m, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+  assert.deepEqual(parseMove(wire), m);
+  assert.throws(() => parseMove({ ...wire, nonce: "-1" }), BadRequest);
+  assert.throws(() => parseMove({ ...wire, handles: ["0x12"] }), BadRequest);
+  const limit = new RateLimit(2, 1);
+  assert.deepEqual([limit.take("a", 0), limit.take("a", 0), limit.take("a", 0), limit.take("a", 1000)], [true, true, false, true]);
+  const budget = new Budget(100n);
+  budget.record(90n);
+  assert.equal(budget.allows(20n), false);
+});

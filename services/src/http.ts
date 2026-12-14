@@ -1,0 +1,172 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { recoverTypedDataAddress, type Hex, type PublicClient, type WalletClient } from "viem";
+import { Award, eip712Domain, voteTypes } from "../../shared/src/codec.ts";
+import { moveAbi } from "./abi.ts";
+import { BadRequest, address, bytes, move, object, uint } from "./parse.ts";
+import type { Relayer } from "./relayer.ts";
+import { RateLimit, type Budget } from "./limits.ts";
+import type { BlobStore, Reports } from "./store.ts";
+import type { Votes } from "./votes.ts";
+
+const MAX_BODY = 32 * 1024;
+
+export interface ServerDeps {
+  relayer: Relayer;
+  blobs: BlobStore;
+  reports: Reports;
+  votes: Votes;
+  budget: Budget;
+  publicClient: PublicClient;
+  walletClient: WalletClient;
+  contract: Hex;
+  chainId: number;
+  /** RPC URL handed to browsers. Never the keyed one the relayer itself uses. */
+  publicRpcUrl: string;
+  allowedOrigins: string[];
+  trustProxy: boolean;
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  if (!req.headers["content-type"]?.startsWith("application/json")) throw new BadRequest("expected JSON");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw new BadRequest("body too large");
+    chunks.push(chunk as Buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new BadRequest("invalid JSON");
+  }
+}
+
+export function createRelayerServer(d: ServerDeps): Server {
+  const reads = new RateLimit(120, 10);
+  const writes = new RateLimit(20, 1);
+  const sponsored = new RateLimit(4, 1 / 60);
+
+  const clientIp = (req: IncomingMessage) => {
+    // The last hop is the one appended by our own proxy; earlier entries are client-controlled.
+    const forwarded = d.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "";
+    return forwarded || req.socket.remoteAddress || "unknown";
+  };
+
+  /** Delegation and revocation cost gas, so they are rate limited harder and count against the budget. */
+  async function sponsor(functionName: "delegate" | "revoke", args: readonly unknown[], ip: string) {
+    if (!sponsored.take(ip)) return { status: 429, body: { error: "slow down" } };
+    const call = { address: d.contract, abi: moveAbi, functionName, args, account: d.walletClient.account! } as never;
+    let gas: bigint;
+    try {
+      gas = await d.publicClient.estimateContractGas(call);
+    } catch {
+      throw new BadRequest("the contract refused this request");
+    }
+    const { maxFeePerGas } = await d.publicClient.estimateFeesPerGas();
+    if (!d.budget.allows(gas * maxFeePerGas)) return { status: 503, body: { error: "daily gas budget reached" } };
+    d.budget.record(gas * maxFeePerGas);
+    const txHash = await d.walletClient.writeContract({ ...(call as object), gas, chain: d.walletClient.chain } as never);
+    return { status: 200, body: { txHash } };
+  }
+
+  async function castVote(raw: unknown) {
+    const v = object(raw);
+    const award = Object.values(Award).find((a) => a === Award[v.award as keyof typeof Award]);
+    if (award === undefined) throw new BadRequest("invalid award");
+    const chainId = uint(v.chainId, "chainId", 256);
+    const step = Number(uint(v.step, "step", 8));
+    const voter = address(v.voter, "voter");
+    const sessionKey = address(v.sessionKey, "sessionKey");
+    const signature = bytes(v.sig, "sig", 65);
+    const signer = await recoverTypedDataAddress({
+      domain: eip712Domain(d.chainId, d.contract), types: voteTypes, primaryType: "Vote",
+      message: { voter, sessionKey, chainId, award, step }, signature,
+    }).catch(() => null);
+    if (signer !== sessionKey) throw new BadRequest("bad signature");
+    const expiry = (await d.publicClient.readContract({
+      address: d.contract, abi: moveAbi, functionName: "delegationExpiry", args: [voter, sessionKey],
+    })) as bigint;
+    if (expiry < BigInt(Math.floor(Date.now() / 1000))) throw new BadRequest("session expired");
+    await d.votes.cast({ chainId: chainId.toString(), award, step, voter });
+    return { status: 200, body: { ok: true } };
+  }
+
+  async function route(req: IncomingMessage): Promise<{ status: number; body: unknown }> {
+    const url = new URL(req.url ?? "/", "http://relayer");
+    const ip = clientIp(req);
+    const path = url.pathname;
+    if (req.method === "GET") {
+      if (!reads.take(ip)) return { status: 429, body: { error: "slow down" } };
+      if (path === "/v1/config") {
+        return { status: 200, body: { chainId: d.chainId, contract: d.contract, relayer: d.walletClient.account!.address, rpcUrl: d.publicRpcUrl } };
+      }
+      if (path === "/v1/reports/hidden") return { status: 200, body: { pages: d.reports.hidden() } };
+      let m = /^\/v1\/moves\/([0-9a-f-]{36})$/.exec(path);
+      if (m) {
+        const status = d.relayer.status(m[1]!);
+        return status ? { status: 200, body: status } : { status: 404, body: { error: "unknown move" } };
+      }
+      m = /^\/v1\/blobs\/(0x[0-9a-f]{64})$/.exec(path);
+      if (m) {
+        const sealed = await d.blobs.get(m[1]!);
+        return sealed ? { status: 200, body: { sealed } } : { status: 404, body: { error: "unknown drawing" } };
+      }
+      m = /^\/v1\/votes\/(\d{1,20})$/.exec(path);
+      if (m) return { status: 200, body: d.votes.tally(m[1]!) };
+    }
+    if (req.method === "POST") {
+      if (!writes.take(ip)) return { status: 429, body: { error: "slow down" } };
+      const body = await readBody(req);
+      if (path === "/v1/moves") return { status: 200, body: { id: await d.relayer.enqueue(move(object(body).move)) } };
+      if (path === "/v1/votes") return castVote(body);
+      const b = object(body);
+      if (path === "/v1/delegate") {
+        return sponsor("delegate", [
+          address(b.player, "player"), address(b.sessionKey, "sessionKey"), uint(b.expiry, "expiry", 64),
+          bytes(b.playerSig, "playerSig", 1024), bytes(b.sessionKeySig, "sessionKeySig", 65),
+        ], ip);
+      }
+      if (path === "/v1/revoke") {
+        return sponsor("revoke", [address(b.player, "player"), address(b.sessionKey, "sessionKey"), bytes(b.playerSig, "playerSig", 1024)], ip);
+      }
+      if (path === "/v1/reports") {
+        const chainId = uint(b.chainId, "chainId", 64);
+        const step = uint(b.step, "step", 8);
+        const reason = typeof b.reason === "string" ? b.reason.slice(0, 200) : "";
+        await d.reports.add(`${chainId}:${step}`, ip, reason);
+        return { status: 200, body: { ok: true } };
+      }
+    }
+    return { status: 404, body: { error: "not found" } };
+  }
+
+  function send(req: IncomingMessage, res: ServerResponse, status: number, body: unknown) {
+    const origin = req.headers.origin;
+    if (origin && d.allowedOrigins.includes(origin)) {
+      res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("access-control-allow-headers", "content-type");
+      res.setHeader("access-control-allow-methods", "GET, POST");
+      res.setHeader("vary", "origin");
+    }
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("cross-origin-resource-policy", "cross-origin");
+    res.setHeader("cache-control", "no-store");
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(body === null ? undefined : JSON.stringify(body));
+  }
+
+  const server = createServer((req, res) => {
+    if (req.method === "OPTIONS") return send(req, res, 204, null);
+    route(req).then(
+      (r) => send(req, res, r.status, r.body),
+      (e) => {
+        if (!(e instanceof BadRequest)) console.error("request failed:", e?.shortMessage ?? e);
+        send(req, res, e instanceof BadRequest ? 400 : 500, { error: e instanceof BadRequest ? e.message : "server error" });
+      },
+    );
+  });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  return server;
+}
