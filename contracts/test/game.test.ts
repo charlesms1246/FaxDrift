@@ -242,11 +242,10 @@ describe("FaxDrift", () => {
       const move = await w.move(g, Kind.TakeTurn, 0);
       const game = w.game.connect(w.relayer);
       const full: bigint = await game.submitBatch.estimateGas([move]);
-      let reverted = 0;
-      for (const percent of [25n, 40n, 55n, 70n]) {
-        await game.submitBatch.staticCall([move], { gasLimit: (full * percent) / 100n }).catch(() => ++reverted);
+      // a node's estimate carries varying headroom, so only clearly starved limits are asserted
+      for (const percent of [25n, 40n, 55n]) {
+        await expect(game.submitBatch.staticCall([move], { gasLimit: (full * percent) / 100n })).to.be.reverted;
       }
-      expect(reverted).to.eq(4);
       // whatever the estimate, the move is applied rather than silently reported as failed
       await w.ok([move]);
     });
