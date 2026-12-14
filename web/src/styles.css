@@ -178,6 +178,7 @@ footer { font-size: .75rem; color: var(--muted-foreground); text-align: center; 
 @media (min-width: 48rem) {
   .shell { display: grid; grid-template-columns: 15rem 1fr; }
   nav { position: sticky; top: 0; inset: 0 auto auto 0; height: 100vh; flex-direction: column; justify-content: flex-start; gap: .35rem; padding: 1.25rem .85rem; box-shadow: 1px 0 0 var(--border); }
+  nav .logo img { vertical-align: middle; margin-right: .5rem; border-radius: .4rem; }
   nav .logo { display: block; font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em; text-decoration: none; padding: 0 .75rem 1rem; }
   .tab { flex: none; flex-direction: row; gap: .75rem; font-size: 1rem; padding: .8rem .9rem; }
   .tab:hover:not([aria-current="page"]) { background: var(--secondary); color: var(--foreground); }

@@ -60,7 +60,7 @@ export function App() {
   return (
     <div className="shell">
       <nav aria-label="Main">
-        <a href="#/" className="logo">Fax Drift</a>
+        <a href="#/" className="logo"><img src="/icon.svg" alt="" width="32" height="32" />Fax Drift</a>
         {NAV.map(({ href, label, icon: Icon, sections }) => (
           <a key={href} href={href} className="tab" aria-current={(sections as readonly string[]).includes(section) ? "page" : undefined}>
             <Icon aria-hidden="true" />{label}
