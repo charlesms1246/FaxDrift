@@ -53,3 +53,11 @@ export const Daily = () => (
     <Connect><Stack key="1" pool="1" /></Connect>
   </>
 );
+
+export const OddOneOut = () => (
+  <>
+    <h2>Odd One Out</h2>
+    <p>One drawing, up to 24 readers. The rarer your picks, the more they score. Three turns per UTC day; the rolls print after midnight UTC.</p>
+    <Connect><Stack key="2" pool="2" /></Connect>
+  </>
+);

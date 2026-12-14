@@ -40,7 +40,7 @@ async function world() {
   const state = {
     blob, onChain: blob, settled: true, chainStep: 1, relayer: "0x2222222222222222222222222222222222222222" as Hex | null, user: "" as string, handles: [h(1), h(2), h(3), h(4), h(5), h(6)],
     points: [{ player: owner.address as string, relay: 2, rarity: 0 }],
-    lies: false, revoked: false, relayerRevokes: true,
+    lies: false, roomId: 0n, revoked: false, relayerRevokes: true,
   };
   const storage = new Map<string, string>();
   const api = {
@@ -59,7 +59,7 @@ async function world() {
       if (fn === "delegationExpiry") return 0n;
       if (fn === "sessionRevoked") return state.revoked;
       if (fn === "holdOf") return { chainId: 0n, step: 0, expiry: 0 };
-      if (fn === "chain") return { length: 3, printed: true, settled: state.settled, dictHash: h(7) };
+      if (fn === "chain") return { roomId: state.roomId, length: 3, printed: true, settled: state.settled, dictHash: h(7) };
       if (fn === "page") return pages[Number(args[1])];
       if (fn === "handlesOf") return state.handles;
       if (fn === "sideReadings") return [];
@@ -165,6 +165,17 @@ describe("chain game", () => {
     expect(direct).toHaveLength(1);
     expect(direct[0]).toMatchObject({ player: owner.address, sessionKey: owner.address, sig: "0x" });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("a prompt written by the contract", () => {
+  it("scores no relay in a pool, but still does in a team room", async () => {
+    for (const [roomId, house] of [[0n, true], [4n, false]] as const) {
+      const { game, state, pages } = await world();
+      state.roomId = roomId;
+      pages[0] = page({ submitted: true, author: contract, card: h(1), words: h(2) });
+      expect(await game.print("1")).toMatchObject({ byGame: true, house });
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { DISCLAIMER } from "../config.ts";
+import { Prompts } from "../ui/Prompts.tsx";
 import { Locked } from "../ui/shared.tsx";
 
 export function Events() {
@@ -23,9 +24,11 @@ export function Events() {
       <Locked feature="community" title="Community rooms" open={<a className="event" href="#/community"><h3>Community rooms</h3><p>Share a code; its rooms keep their history.</p></a>}>
         Share a code; its rooms keep their history.
       </Locked>
-      <Locked feature="oddOneOut" title="Odd One Out">One drawing for everyone each round.</Locked>
+      <Locked feature="oddOneOut" title="Odd One Out" open={<a className="event" href="#/odd"><h3>Odd One Out</h3><p>One drawing, many readers: pick what the others will not.</p></a>}>
+        One drawing, many readers.
+      </Locked>
       <Locked feature="lossyFax" title="Lossy Fax">Drawings squeezed through a tiny learned code.</Locked>
-      <Locked feature="communityPrompts" title="Community prompts">Vote a prompt into tomorrow's roll.</Locked>
+      <Locked feature="communityPrompts" title="Community prompts" open={<Prompts />}>Vote a prompt into tomorrow's roll.</Locked>
       <Locked feature="seasonPrizes" title="Season prizes">Weekly cUSDT rewards for the top of the board.</Locked>
       <Locked feature="badges" title="Badges">Marks for milestones and ranks.</Locked>
       <Locked feature="notifications" title="Print alerts">A nudge when your roll prints.</Locked>

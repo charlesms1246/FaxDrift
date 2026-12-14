@@ -1,5 +1,6 @@
 import { encodeAbiParameters, getAddress, isAddress, parseEventLogs, type Hex } from "viem";
-import { delegateTypes } from "../../../shared/src/codec.ts";
+import { privateKeyToAccount } from "viem/accounts";
+import { delegateTypes, packWords, promptTypes } from "../../../shared/src/codec.ts";
 import { gameAbi, stakedAbi, tokenAbi, usdtAbi } from "./abi.ts";
 import type { ChainDeps, Wallet } from "./chain.ts";
 import { inviteAddress, inviteSignature } from "./invite.ts";
@@ -42,6 +43,7 @@ export class LiveChain implements Live {
     private readonly deps: ChainDeps,
     private readonly wallet: () => Wallet,
     private readonly domain: () => { name: string; version: string; chainId: number; verifyingContract: Hex },
+    private readonly playKey: () => Promise<Hex> = () => Promise.reject(new Error("Connect first")),
   ) {}
 
   private async token(): Promise<Address> {
@@ -231,6 +233,27 @@ export class LiveChain implements Live {
       }
     }
     return found;
+  }
+
+  async prompts() {
+    const raw = await this.deps.api.prompts();
+    const rows = (Array.isArray(raw.rows) ? raw.rows : []) as { words?: unknown; votes?: unknown }[];
+    return {
+      day: num(raw.day),
+      rows: rows.flatMap(({ words, votes }) => (Array.isArray(words) && words.length >= 1 && words.length <= 3
+        && words.every((w) => Number.isInteger(w) && w >= 0 && w < 4096) ? [{ words: words as number[], votes: num(votes) }] : [])),
+    };
+  }
+
+  async votePrompt(day: number, words: number[]) {
+    if (!words.length) throw new Error("Pick 1 to 3 words");
+    const voter = this.wallet().address;
+    const account = privateKeyToAccount(await this.playKey());
+    const sig = await account.signTypedData({
+      domain: this.domain(), types: promptTypes, primaryType: "PromptVote",
+      message: { voter, sessionKey: account.address, day, words: packWords(words) },
+    });
+    await this.deps.api.votePrompt({ voter, sessionKey: account.address, day, words, sig });
   }
 
   async leaderboard(season: "current" | "all"): Promise<Board> {

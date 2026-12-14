@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DISCLAIMER, type Feature } from "./config.ts";
-import { Daily, Free } from "./pages/Free.tsx";
+import { Daily, Free, OddOneOut } from "./pages/Free.tsx";
 import { Gallery, Roll, Verify } from "./pages/Gallery.tsx";
 import { Host } from "./pages/Host.tsx";
 import { Account } from "./pages/Account.tsx";
@@ -33,6 +33,7 @@ function Page({ path, params }: { path: string; params: URLSearchParams }) {
   if (section === "events") return <Events />;
   if (section === "host") return <Host preset={params.get("preset") ?? ""} code={params.get("code") ?? ""} />;
   if (section === "daily") return <Unlocked feature="daily"><Daily /></Unlocked>;
+  if (section === "odd") return <Unlocked feature="oddOneOut"><OddOneOut /></Unlocked>;
   if (section === "leaderboard") return <Unlocked feature="leaderboard"><Leaderboard /></Unlocked>;
   if (section === "community") return <Unlocked feature="community"><Community code={params.get("code") ?? ""} /></Unlocked>;
   if (section === "gallery") return <Gallery />;

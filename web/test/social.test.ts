@@ -78,7 +78,7 @@ describe("community rooms", () => {
 
 describe("unbuilt features", () => {
   it("stay locked", () => {
-    for (const f of ["oddOneOut", "lossyFax", "communityPrompts", "badges", "seasonPrizes", "notifications", "modelBots", "drawingProof", "discord", "notion"] as const) {
+    for (const f of ["lossyFax", "badges", "seasonPrizes", "notifications", "modelBots", "drawingProof", "discord", "notion"] as const) {
       expect(FEATURES[f]).toBe(false);
     }
   });

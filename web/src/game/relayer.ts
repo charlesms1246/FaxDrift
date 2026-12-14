@@ -41,6 +41,8 @@ export function relayerApi(base: string, fetcher: typeof fetch = (...args) => fe
     player: (player: string) => call(`/v1/players/${encodeURIComponent(player)}`),
     claimLink: (body: unknown) => call("/v1/link/claim", body),
     link: (id: string) => call(`/v1/link/${encodeURIComponent(id)}`),
+    prompts: () => call("/v1/prompts"),
+    votePrompt: (body: unknown) => call("/v1/prompts", body),
     vote: async (body: unknown) => { await call("/v1/votes", body); },
     votes: async (chainId: string) => call(`/v1/votes/${encodeURIComponent(chainId)}`),
     report: async (body: unknown) => { await call("/v1/reports", body); },

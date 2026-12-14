@@ -69,7 +69,7 @@ export interface ChainDeps {
 interface RoomView {
   creator: Address; seats: number; joined: number; round: number; deadline: bigint; dictHash: Address;
 }
-interface ChainView { length: number; printed: boolean; settled: boolean; dictHash: Address }
+interface ChainView { roomId: bigint; length: number; printed: boolean; settled: boolean; dictHash: Address }
 interface PageView {
   author: Address; submitted: boolean; sealedHash: Hex; words: Hex; key: Hex; card: Hex; slotMask: Hex;
 }
@@ -107,7 +107,7 @@ export class ChainGame implements Game {
   readonly live: LiveChain;
 
   constructor(private readonly deps: ChainDeps) {
-    this.live = new LiveChain(deps, () => this.need(), () => this.domain());
+    this.live = new LiveChain(deps, () => this.need(), () => this.domain(), async () => (await this.ensureSession(() => {})).key);
   }
 
   player() { return this.wallet?.address ?? null; }
@@ -544,7 +544,8 @@ export class ChainGame implements Game {
       drawings.push({ step, drawer: page.author, card: cardOf(page.card), mask: masks.get(step), strokes, readings });
     }
     const chain: PrintedChain = {
-      id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "", house: same(first.author, this.deps.contract),
+      id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "",
+      byGame: same(first.author, this.deps.contract), house: BigInt(view.roomId ?? 0) === 0n && same(first.author, this.deps.contract),
       promptCard: cardOf(first.card), promptWords: unpackWords(clear(first.words)), drawings,
     };
     return { chain, decrypted, masks, settled: view.settled, sealedOk };

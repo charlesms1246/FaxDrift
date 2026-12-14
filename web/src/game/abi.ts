@@ -10,6 +10,7 @@ export const gameAbi = parseAbi([
   "struct ChainView { uint256 roomId; uint256 poolId; uint8 length; uint8 nextStep; bool complete; bool printed; bool settled; bytes32 dictHash; }",
   "struct PageView { address author; bool submitted; bytes32 sealedHash; bytes32 words; bytes32 key; bytes32 card; bytes32 slotMask; }",
   "function chainCount() view returns (uint256)",
+  "function roomCount() view returns (uint256)",
   "function room(uint256 roomId) view returns (RoomView)",
   "function seatsOf(uint256 roomId) view returns (address[])",
   "function chainsOf(uint256 roomId) view returns (uint256[])",

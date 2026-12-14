@@ -56,7 +56,9 @@ export interface PrintedChain {
   id: string;
   dictHash: Address;
   starter: string;
-  /** The prompt was dealt by the contract itself, as in team relay. */
+  /** The contract wrote the prompt: a team relay, or a day's community prompt. */
+  byGame?: boolean;
+  /** A pool prompt the contract wrote. It was public, so relay never scores on this chain. */
   house?: boolean;
   /** Pages in the chain, prompt included. */
   length: number;
@@ -84,6 +86,7 @@ export interface Standing { player: string; relay: number; rarity: number; total
 export interface Board { season: number | "all"; current: number; rows: Standing[] }
 export interface PlayerStats { allTime: Standing; season: Standing; streak: number }
 export interface CommunityRoom { id: string; creator: string; seats: number; joined: number; finished: boolean }
+export interface PromptRow { words: number[]; votes: number }
 export interface LinkRequest { id: string; sessionKey: Address; expiry: number }
 
 /** Features that need the chain and the relayer; absent on the practice line. */
@@ -110,6 +113,10 @@ export interface Live {
   tip(to: Address, units: bigint, progress: Progress): Promise<void>;
   /** Rooms hosted under a community code among the most recent ones, newest first. */
   communityRooms(secret: string): Promise<CommunityRoom[]>;
+
+  /** Standing votes for tomorrow's community prompt. */
+  prompts(): Promise<{ day: number; rows: PromptRow[] }>;
+  votePrompt(day: number, words: number[]): Promise<void>;
 
   leaderboard(season: "current" | "all"): Promise<Board>;
   playerStats(player: Address): Promise<PlayerStats>;
