@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "target": "es2022", "module": "commonjs", "strict": true, "esModuleInterop": true, "skipLibCheck": true, "resolveJsonModule": true, "types": ["mocha", "node"] },
+  "include": ["hardhat.config.ts", "test", "scripts"]
+}
