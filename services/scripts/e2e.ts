@@ -13,6 +13,7 @@ import { createPublicClient, createWalletClient, defineChain, encodeAbiParameter
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { buildReal, delegateTypes, eip712Domain, MoveKind, moveMessage, moveTypes, packWords, unpackCard, unpackWords, type Move } from "../../shared/src/codec.ts";
 import { decodeStrokes, encodeStrokes } from "../../shared/src/strokes.ts";
+import { decodeCode, encodeDrawing } from "../../shared/src/lossy.ts";
 import { open, seal } from "../../shared/src/seal.ts";
 import { buildDictionary } from "../../shared/src/dictionary.ts";
 import { gameAbi, gameReader } from "../src/chain.ts";
@@ -97,13 +98,15 @@ async function play(kind: number, target: bigint, step: number, parts: Partial<M
   assert.equal(status.status, "applied", status.error);
 }
 
+// With LOSSY=1 the room is Lossy Fax: drawings travel as encrypted 1,024-bit codes.
+const lossy = process.env.LOSSY === "1";
 const zero = `0x${"00".repeat(32)}` as Hex;
 const startBlock = await publicClient.getBlockNumber();
 const roomsBefore = await game.roomCount();
 await play(MoveKind.CreateRoom, 0n, 0, {
   data: encodeAbiParameters(
-    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "address" }, { type: "bool" }],
-    [4, 3600, 3600, buildDictionary().hash, zeroAddress, true],
+    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "address" }, { type: "bool" }, { type: "bool" }],
+    [4, 3600, 3600, buildDictionary().hash, zeroAddress, true, lossy],
   ),
 });
 const roomId = roomsBefore + 1n;
@@ -128,17 +131,32 @@ for (let step = 0; step < 4; step++) {
     const own = await game.page(chainIdOfTurn, step);
     const [w, mask] = await fhe.decrypt([prev.words, own.slotMask]);
     console.log("person draws:", unpackWords(w!).map((i) => words[i]).join(", "));
+    const real = { type: "euint128" as const, value: buildReal(Number(mask), unpackWords(w!)) };
+    if (lossy) {
+      const code = encodeDrawing(scribble(step)).map((value) => ({ type: "euint256" as const, value }));
+      await play(MoveKind.SubmitCode, chainIdOfTurn, step, await fhe.encrypt([owner, ...code, real], config.relayer));
+      continue;
+    }
     const { key: aes, sealed } = await seal(encodeStrokes(scribble(step)));
-    const input = await fhe.encrypt([owner, { type: "euint128", value: aes }, { type: "euint128", value: buildReal(Number(mask), unpackWords(w!)) }], config.relayer);
+    const input = await fhe.encrypt([owner, { type: "euint128", value: aes }, real], config.relayer);
     await play(MoveKind.SubmitDrawing, chainIdOfTurn, step, { ...input, sealedDrawing: `0x${Buffer.from(sealed).toString("hex")}` });
   } else {
     const prev = await game.page(chainIdOfTurn, step - 1);
-    const [aes, card] = await fhe.decrypt([prev.key, prev.card]);
-    const { sealed } = (await (await fetch(`${api}/v1/blobs/${prev.sealedHash}`)).json()) as { sealed: Hex };
-    assert.equal(keccak256(sealed), prev.sealedHash);
-    const strokes = decodeStrokes(await open(aes!, Buffer.from(sealed.slice(2), "hex")));
-    console.log("person sees", strokes.length, "strokes; card:", unpackCard(card!).map((i) => words[i]).join(", "));
-    await play(MoveKind.SubmitWords, chainIdOfTurn, step, await fhe.encrypt([owner, { type: "euint64", value: packWords(unpackCard(card!).slice(0, 3)) }], config.relayer));
+    let card: bigint;
+    if (lossy) {
+      const [c, ...code] = await fhe.decrypt([prev.card, ...(await game.codeOf(chainIdOfTurn, step - 1))]);
+      card = c!;
+      const ink = decodeCode(code).filter((v) => v > 0.5).length;
+      console.log("person sees a rebuilt picture with", ink, "ink pixels; card:", unpackCard(card).map((i) => words[i]).join(", "));
+    } else {
+      const [aes, c] = await fhe.decrypt([prev.key, prev.card]);
+      card = c!;
+      const { sealed } = (await (await fetch(`${api}/v1/blobs/${prev.sealedHash}`)).json()) as { sealed: Hex };
+      assert.equal(keccak256(sealed), prev.sealedHash);
+      const strokes = decodeStrokes(await open(aes!, Buffer.from(sealed.slice(2), "hex")));
+      console.log("person sees", strokes.length, "strokes; card:", unpackCard(card).map((i) => words[i]).join(", "));
+    }
+    await play(MoveKind.SubmitWords, chainIdOfTurn, step, await fhe.encrypt([owner, { type: "euint64", value: packWords(unpackCard(card).slice(0, 3)) }], config.relayer));
   }
 }
 await until("all chains settled", async () => (await Promise.all(chains.map((c) => game.chain(c)))).every((c) => c.settled), 180_000);

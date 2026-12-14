@@ -17,7 +17,7 @@ test("the request carries the picture and card, and the key only in the header",
     sent = init;
     return new Response(JSON.stringify({ choices: [{ message: { content: "sun" } }] }));
   });
-  assert.deepEqual(await guess([{ color: 0, size: 0, erase: false, points: [[0, 0], [511, 511]] }], card), [4]);
+  assert.deepEqual(await guess(renderPng([{ color: 0, size: 0, erase: false, points: [[0, 0], [511, 511]] }]), card), [4]);
   assert.ok(!String(sent!.body).includes("secret"));
   assert.ok(String(sent!.body).includes("data:image/png;base64,iVBOR"));
   assert.equal(renderPng([])[0], 0x89);

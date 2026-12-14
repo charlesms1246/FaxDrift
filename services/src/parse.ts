@@ -34,14 +34,14 @@ export function uint(v: unknown, field: string, bits: number): bigint {
 
 export function move(v: unknown): Move {
   const m = object(v, "move");
-  if (!Array.isArray(m.handles) || m.handles.length > 3) fail("handles");
+  if (!Array.isArray(m.handles) || m.handles.length > 6) fail("handles");
   const handles = m.handles.map((h) => {
     const hex = bytes(h, "handles", 32);
     if (size(hex) !== 32) fail("handles");
     return hex;
   });
   const kind = Number(uint(m.kind, "kind", 8));
-  if (kind < 1 || kind > 7) fail("kind");
+  if (kind < 1 || kind > 8) fail("kind");
   return {
     player: address(m.player, "player"),
     sessionKey: address(m.sessionKey, "sessionKey"),

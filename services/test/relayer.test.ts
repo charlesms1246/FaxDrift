@@ -16,6 +16,7 @@ import { Relayer } from "../src/relayer.ts";
 import { BlobStore, Reports } from "../src/store.ts";
 import { Votes } from "../src/votes.ts";
 import { PromptVotes } from "../src/prompts.ts";
+import { ModelRooms } from "../src/model-rooms.ts";
 import { Stats } from "../src/stats.ts";
 import { Links } from "../src/links.ts";
 
@@ -75,6 +76,8 @@ before(async () => {
   relayer = new Relayer({ contract, chainId, publicClient: publicClient as never, walletClient: walletClient as never, budget, blobs });
   server = createRelayerServer({
     prompts: new PromptVotes("/dev/null"),
+    modelRooms: new ModelRooms("/dev/null"),
+    modelAvailable: true,
     relayer, blobs, budget, stats: new Stats(), links: new Links(), reports: new Reports(join(dir, "r.jsonl")), votes: new Votes(join(dir, "v.jsonl")),
     publicClient: publicClient as never, walletClient: walletClient as never, contract, chainId,
     publicRpcUrl: "http://rpc.invalid", allowedOrigins: ["http://app.test"], trustProxy: false,

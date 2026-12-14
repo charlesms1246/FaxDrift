@@ -96,7 +96,13 @@ export class Relayer {
   private take(): { id: string; move: Move; retried?: boolean }[] {
     const batch: { id: string; move: Move; retried?: boolean }[] = [];
     let drawings = 0;
+    let codes = 0;
     while (this.queue.length && batch.length < this.opts.maxMoves) {
+      // An encrypted drawing code costs about 3.3M of the 20M compute units a transaction has.
+      if (this.queue[0]!.move.kind === MoveKind.SubmitCode) {
+        if (codes === 2) break;
+        codes++;
+      }
       if (this.queue[0]!.move.kind === MoveKind.SubmitDrawing) {
         if (drawings === this.opts.maxDrawings) break;
         drawings++;

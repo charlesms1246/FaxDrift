@@ -17,6 +17,7 @@ import { Relayer } from "./relayer.ts";
 import { Indexer, Stats } from "./stats.ts";
 import { BlobStore, Reports } from "./store.ts";
 import { Votes } from "./votes.ts";
+import { ModelRooms } from "./model-rooms.ts";
 import { openRouterGuesser } from "./vision.ts";
 import { PromptSeeder, PromptVotes } from "./prompts.ts";
 
@@ -45,6 +46,9 @@ await reports.load();
 await votes.load();
 const prompts = new PromptVotes(join(dataDir, "prompts.jsonl"));
 await prompts.load();
+const modelRooms = new ModelRooms(join(dataDir, "model-rooms.txt"));
+await modelRooms.load();
+const modelKey = process.env.OPENROUTER_API_KEY;
 
 const relayer = new Relayer({ contract, chainId, publicClient, walletClient, budget, blobs });
 every(Number(env("BATCH_MS", "3000")), "relayer", () => relayer.flush());
@@ -110,12 +114,12 @@ if (botKeys.length) {
   });
   // However many rooms strangers open, bots stop spending after this many moves a day.
   const botMoves = new DailyCap(Number(env("BOT_DAILY_MOVES", "300")));
-  // Optional: bots read drawings with a hosted model. The free tier is small, so calls are capped.
-  const modelKey = process.env.OPENROUTER_API_KEY;
+  // Optional, and only in rooms whose host agreed: bots read drawings with a hosted model. The free tier is small, so calls are capped.
   const modelCalls = new DailyCap(Number(env("MODEL_DAILY_CALLS", "200")));
   const ask = modelKey ? openRouterGuesser(modelKey, env("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free")) : undefined;
   const runner = new BotRunner({
-    guess: ask && (async (strokes, card) => (modelCalls.take("model") ? ask(strokes, card) : [])),
+    guess: ask && (async (picture, card) => (modelCalls.take("model") ? ask(picture, card) : [])),
+    modelAllowed: (roomId) => modelRooms.has(roomId),
     game, bots, contract, chainId,
     relayer: account.address,
     submit: async (move) => {
@@ -139,7 +143,7 @@ if (process.env.DEPLOY_BLOCK !== undefined) {
 
 const port = Number(env("PORT", "8787"));
 createRelayerServer({
-  relayer, blobs, reports, votes, prompts, stats, links: new Links(), budget, publicClient, walletClient, contract, chainId,
+  relayer, blobs, reports, votes, prompts, modelRooms, modelAvailable: Boolean(modelKey && botKeys.length), stats, links: new Links(), budget, publicClient, walletClient, contract, chainId,
   publicRpcUrl: env("PUBLIC_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com"),
   allowedOrigins: env("ALLOWED_ORIGINS", "http://localhost:5173").split(","),
   trustProxy: env("TRUST_PROXY", "0") === "1",

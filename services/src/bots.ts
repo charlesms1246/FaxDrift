@@ -7,8 +7,9 @@ import { buildReal, eip712Domain, MoveKind, moveMessage, moveTypes, packWords, u
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../shared/src/strokes.ts";
 import { open, seal } from "../../shared/src/seal.ts";
 import { buildDictionary, type Dictionary } from "../../shared/src/dictionary.ts";
-import type { Guesser } from "./vision.ts";
-import type { GameReader } from "./chain.ts";
+import { png, renderPng, type Guesser } from "./vision.ts";
+import { decodeCode, encodeDrawing, LOSSY_SIZE } from "../../shared/src/lossy.ts";
+import type { ChainView, GameReader, PageView } from "./chain.ts";
 import type { Fhe } from "./fhe.ts";
 
 const ZERO = `0x${"00".repeat(32)}`;
@@ -30,6 +31,8 @@ export interface BotDeps {
   doodle(word: number): Stroke[];
   /** A vision model that reads drawings; without it, or if it fails, bots guess at random. */
   guess?: Guesser;
+  /** Whether this room's host agreed to that model. Pool pages have no host and never reach it. */
+  modelAllowed?(roomId: bigint): boolean;
   /** How long a public room waits for humans before a bot takes a free seat. */
   joinAfterMs?: number;
   /**
@@ -186,6 +189,8 @@ export class BotRunner {
     }
 
     const prev = await game.page(chainId, step - 1);
+    const chain = await game.chain(chainId);
+    const lossy = chain.roomId !== 0n && (await game.room(chain.roomId)).lossy;
     if (step % 2 === 1) {
       const own = await game.page(chainId, step);
       let words: number[] = [];
@@ -195,9 +200,15 @@ export class BotRunner {
         words = unpackWords(w!);
         mask = m!;
       }
-      const { key, sealed } = await seal(encodeStrokes(words.length ? words.flatMap((w) => this.deps.doodle(w)) : scribble(Number(chainId) * 31 + step)));
+      const strokes = words.length ? words.flatMap((w) => this.deps.doodle(w)) : scribble(Number(chainId) * 31 + step);
       // With no mask (blank page before) the contract ignores the real words.
       const real = mask === 0n ? 0n : buildReal(Number(mask), words);
+      if (lossy) {
+        const code = encodeDrawing(strokes).map((value) => ({ type: "euint256" as const, value }));
+        const input = await bot.fhe.encrypt([owner, ...code, { type: "euint128", value: real }], relayer);
+        return this.send(bot, MoveKind.SubmitCode, chainId, step, input);
+      }
+      const { key, sealed } = await seal(encodeStrokes(strokes));
       const input = await bot.fhe.encrypt([owner, { type: "euint128", value: key }, { type: "euint128", value: real }], relayer);
       const sealedDrawing = `0x${Buffer.from(sealed).toString("hex")}` as Hex;
       return this.send(bot, MoveKind.SubmitDrawing, chainId, step, { ...input, sealedDrawing });
@@ -206,27 +217,44 @@ export class BotRunner {
     let words: number[] = [];
     if (prev.submitted) {
       const [card] = await bot.fhe.decrypt([prev.card]);
-      // Fetch the drawing as a player would, and refuse bytes that do not match the chain.
-      const sealed = await this.deps.drawing(prev.sealedHash);
-      if (sealed && keccak256(sealed) !== prev.sealedHash) throw new Error("drawing does not match its hash");
       const ids = unpackCard(card!);
-      words = sealed ? await this.look(bot, chainId, prev.key, sealed, ids) : [];
+      words = await this.look(bot, chain, ids, lossy ? () => this.rebuilt(bot, chainId, step - 1) : () => this.opened(bot, prev));
       if (!words.length) words = pick(ids, 1 + Math.floor(Math.random() * 3));
     }
     const input = await bot.fhe.encrypt([owner, { type: "euint64", value: packWords(words) }], relayer);
     return this.send(bot, MoveKind.SubmitWords, chainId, step, input);
   }
 
-  private async look(bot: Bot, chainId: bigint, keyHandle: Hex, sealed: Hex, ids: number[]): Promise<number[]> {
-    if (!this.deps.guess) return [];
+  /** Fetches the drawing as a player would, and refuses bytes that do not match the chain. */
+  private async opened(bot: Bot, page: PageView): Promise<Uint8Array | null> {
+    const sealed = await this.deps.drawing(page.sealedHash);
+    if (!sealed) return null;
+    if (keccak256(sealed) !== page.sealedHash) throw new Error("drawing does not match its hash");
+    if (!this.deps.guess) return null;
+    const [key] = await bot.fhe.decrypt([page.key]);
+    return renderPng(decodeStrokes(await open(key!, hexToBytes(sealed))));
+  }
+
+  /** A Lossy Fax page: decrypt its code and rebuild the picture. */
+  private async rebuilt(bot: Bot, chainId: bigint, step: number): Promise<Uint8Array | null> {
+    const handles = [...(await this.deps.game.codeOf(chainId, step))];
+    if (!this.deps.guess || handles.every((h) => h === ZERO)) return null;
+    const grey = decodeCode(await bot.fhe.decrypt(handles));
+    return png(Uint8Array.from(grey, (v) => Math.round(255 * (1 - v))), LOSSY_SIZE);
+  }
+
+  /** Asks the model about a drawing, only in rooms whose host allowed it. Empty means guess at random. */
+  private async look(bot: Bot, chain: ChainView, ids: number[], picture: () => Promise<Uint8Array | null>): Promise<number[]> {
+    const allowed = chain.roomId !== 0n && this.deps.modelAllowed?.(chain.roomId);
     try {
       const { words, hash } = dictionary();
+      const seen = await picture();
       // Custom room dictionaries are not stored here, so their ids have no words to offer a model.
-      if ((await this.deps.game.chain(chainId)).dictHash !== hash) return [];
-      const [key] = await bot.fhe.decrypt([keyHandle]);
-      const strokes = decodeStrokes(await open(key!, hexToBytes(sealed)));
-      return (await this.deps.guess(strokes, ids.map((id) => words[id]!))).map((i) => ids[i]!);
+      if (!seen || !allowed || !this.deps.guess || chain.dictHash !== hash) return [];
+      return (await this.deps.guess(seen, ids.map((id) => words[id]!))).map((i) => ids[i]!);
     } catch (e) {
+      // A drawing that does not match the chain must still stop the move.
+      if ((e as Error).message === "drawing does not match its hash") throw e;
       console.error("bots: model guess failed:", (e as Error).message);
       return [];
     }

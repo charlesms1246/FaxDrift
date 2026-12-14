@@ -30,8 +30,13 @@ export function renderPng(strokes: Stroke[]): Uint8Array {
       }
     });
   }
-  const rows = new Uint8Array(PNG_SIZE * (PNG_SIZE + 1)); // each row starts with filter byte 0
-  for (let y = 0; y < PNG_SIZE; y++) rows.set(pixels.subarray(y * PNG_SIZE, (y + 1) * PNG_SIZE), y * (PNG_SIZE + 1) + 1);
+  return png(pixels, PNG_SIZE);
+}
+
+/** A grey picture (0 is black) as a PNG file. */
+export function png(pixels: Uint8Array, side: number): Uint8Array {
+  const rows = new Uint8Array(side * (side + 1)); // each row starts with filter byte 0
+  for (let y = 0; y < side; y++) rows.set(pixels.subarray(y * side, (y + 1) * side), y * (side + 1) + 1);
   const chunk = (type: string, data: Uint8Array) => {
     const out = Buffer.alloc(data.length + 12);
     out.writeUInt32BE(data.length, 0);
@@ -41,8 +46,8 @@ export function renderPng(strokes: Stroke[]): Uint8Array {
     return out;
   };
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(PNG_SIZE, 0);
-  header.writeUInt32BE(PNG_SIZE, 4);
+  header.writeUInt32BE(side, 0);
+  header.writeUInt32BE(side, 4);
   header[8] = 8; // bit depth; colour type 0 (grey) and the rest stay zero
   return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", new Uint8Array())]);
 }
@@ -63,10 +68,10 @@ export function parseGuess(reply: string, card: string[]): number[] {
   return picks.length <= 3 ? picks : [];
 }
 
-export type Guesser = (strokes: Stroke[], card: string[]) => Promise<number[]>;
+export type Guesser = (picture: Uint8Array, card: string[]) => Promise<number[]>;
 
 export function openRouterGuesser(apiKey: string, model: string, fetcher: typeof fetch = fetch): Guesser {
-  return async (strokes, card) => {
+  return async (picture, card) => {
     const res = await fetcher("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
@@ -79,7 +84,7 @@ export function openRouterGuesser(apiKey: string, model: string, fetcher: typeof
           role: "user",
           content: [
             { type: "text", text: `This is a quick line drawing from a guessing game. Which of these words does it show? ${card.join(", ")}. Reply with one to three of these words only, comma separated.` },
-            { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(renderPng(strokes)).toString("base64")}` } },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(picture).toString("base64")}` } },
           ],
         }],
       }),

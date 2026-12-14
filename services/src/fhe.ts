@@ -10,7 +10,7 @@ import { withTimeout } from "./loop.ts";
 
 export type EncryptValue =
   | { type: "eaddress"; value: Hex }
-  | { type: "euint64" | "euint128"; value: bigint };
+  | { type: "euint64" | "euint128" | "euint256"; value: bigint };
 
 export interface Fhe {
   encrypt(values: EncryptValue[], userAddress: Hex): Promise<{ handles: Hex[]; inputProof: Hex }>;

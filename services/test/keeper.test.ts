@@ -15,7 +15,7 @@ const ZERO = h(0);
 const human = "0x2222222222222222222222222222222222222222" as Hex;
 
 function world(over: Partial<RoomView> = {}) {
-  const room: RoomView = { creator: human, seats: 4, joined: 4, round: 0, deadline: 1000n, drawSecs: 90, readSecs: 45, botsAllowed: true, dictHash: ZERO, inviteKey: "0x0000000000000000000000000000000000000000", ...over };
+  const room: RoomView = { creator: human, seats: 4, joined: 4, round: 0, deadline: 1000n, drawSecs: 90, readSecs: 45, botsAllowed: true, dictHash: ZERO, inviteKey: "0x0000000000000000000000000000000000000000", lossy: false, ...over };
   const chains = new Map<bigint, ChainView>();
   const pages = new Map<string, PageView>();
   const seats: Hex[] = [];
@@ -27,10 +27,11 @@ function world(over: Partial<RoomView> = {}) {
     roomShape: async () => [false, room.seats],
     seatsOf: async () => seats,
     chainsOf: async () => [1n, 2n, 3n, 4n],
-    chain: async (id) => chains.get(id)!,
+    chain: async (id) => chains.get(id) ?? chainView(),
     page: async (id, step) => pages.get(`${id}:${step}`) ?? empty,
     printable: async (id) => chains.get(id)!.complete,
     handlesOf: async (id) => [h(id)],
+    codeOf: async () => [ZERO, ZERO, ZERO, ZERO],
   };
   return { room, chains, pages, seats, game, empty };
 }
@@ -199,4 +200,13 @@ test("in a team room only the two bots whose turn it is act, on their own team's
     [s.bots[1]!.account.address, 1n, 2],
     [s.bots[2]!.account.address, 2n, 2],
   ]);
+});
+
+test("in a lossy room a bot sends an encrypted code instead of sealed strokes", async () => {
+  const w = world({ lossy: true, round: 1 });
+  const s = botSetup(w, new Map(), { t: 0 });
+  w.seats.push(human, ...s.bots.map((b) => b.account.address));
+  await s.runner.tick();
+  assert.ok(s.sent.length > 0);
+  for (const m of s.sent) assert.deepEqual([m.kind, m.sealedDrawing], [MoveKind.SubmitCode, "0x"]);
 });

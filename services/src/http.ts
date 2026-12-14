@@ -1,9 +1,10 @@
 import { gameAbi } from "./chain.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { recoverTypedDataAddress, type Hex, type PublicClient, type WalletClient } from "viem";
-import { Award, eip712Domain, packWords, promptTypes, voteTypes } from "../../shared/src/codec.ts";
+import { Award, eip712Domain, modelBotsTypes, packWords, promptTypes, voteTypes } from "../../shared/src/codec.ts";
 import { buildDictionary } from "../../shared/src/dictionary.ts";
 import type { PromptVotes } from "./prompts.ts";
+import type { ModelRooms } from "./model-rooms.ts";
 import { moveAbi } from "./abi.ts";
 import { BadRequest, address, bytes, move, object, uint } from "./parse.ts";
 import type { Relayer } from "./relayer.ts";
@@ -21,6 +22,9 @@ export interface ServerDeps {
   reports: Reports;
   votes: Votes;
   prompts: PromptVotes;
+  modelRooms: ModelRooms;
+  /** True when a hosted model is configured. */
+  modelAvailable: boolean;
   links: Links;
   stats: Stats;
   budget: Budget;
@@ -140,6 +144,28 @@ export function createRelayerServer(d: ServerDeps): Server {
     return { status: 200, body: { ok: true } };
   }
 
+  /** Only the room's creator, through a delegated play key, may let its drawings reach a model. */
+  async function allowModel(raw: unknown) {
+    const v = object(raw);
+    const roomId = uint(v.roomId, "roomId", 64);
+    const player = address(v.player, "player");
+    const sessionKey = address(v.sessionKey, "sessionKey");
+    const signer = await recoverTypedDataAddress({
+      domain: eip712Domain(d.chainId, d.contract), types: modelBotsTypes, primaryType: "ModelBots",
+      message: { player, sessionKey, roomId }, signature: bytes(v.sig, "sig", 65),
+    }).catch(() => null);
+    if (signer !== sessionKey) throw new BadRequest("bad signature");
+    const expiry = (await d.publicClient.readContract({
+      address: d.contract, abi: moveAbi, functionName: "delegationExpiry", args: [player, sessionKey],
+    })) as bigint;
+    if (expiry < BigInt(Math.floor(Date.now() / 1000))) throw new BadRequest("session expired");
+    const room = (await d.publicClient.readContract({ address: d.contract, abi: gameAbi, functionName: "room", args: [roomId] })) as { creator: string };
+    if (room.creator.toLowerCase() !== player.toLowerCase()) throw new BadRequest("only the host can allow this");
+    if (!d.modelAvailable) throw new BadRequest("no model is configured");
+    if (!(await d.modelRooms.allow(roomId))) return { status: 503, body: { error: "no more rooms can be listed" } };
+    return { status: 200, body: { ok: true } };
+  }
+
   async function route(req: IncomingMessage): Promise<{ status: number; body: unknown }> {
     const url = new URL(req.url ?? "/", "http://relayer");
     const ip = clientIp(req);
@@ -149,6 +175,8 @@ export function createRelayerServer(d: ServerDeps): Server {
       if (path === "/v1/config") {
         return { status: 200, body: { chainId: d.chainId, contract: d.contract, relayer: d.walletClient.account!.address, rpcUrl: d.publicRpcUrl } };
       }
+      const model = /^\/v1\/rooms\/model\/(\d{1,19})$/.exec(path);
+      if (model) return { status: 200, body: { allowed: d.modelRooms.has(BigInt(model[1]!)), available: d.modelAvailable } };
       if (path === "/v1/prompts") {
         const day = dayOf(Math.floor(Date.now() / 1000)) + 1;
         return { status: 200, body: { day, rows: d.prompts.top(day, 10) } };
@@ -201,6 +229,7 @@ export function createRelayerServer(d: ServerDeps): Server {
       }
       if (path === "/v1/votes") return castVote(body);
       if (path === "/v1/prompts") return votePrompt(body);
+      if (path === "/v1/rooms/model") return allowModel(body);
       const b = object(body);
       if (path === "/v1/link") {
         const started = d.links.start(address(b.sessionKey, "sessionKey"));

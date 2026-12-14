@@ -1,7 +1,7 @@
 import { encodePacked, keccak256, type Hex } from "viem";
 
 export const MoveKind = {
-  CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6, CreateTeamRoom: 7,
+  CreateRoom: 1, JoinRoom: 2, TakeTurn: 3, SkipTurn: 4, SubmitWords: 5, SubmitDrawing: 6, CreateTeamRoom: 7, SubmitCode: 8,
 } as const;
 
 export interface Move {
@@ -86,6 +86,11 @@ export const promptTypes = {
     { name: "voter", type: "address" }, { name: "sessionKey", type: "address" },
     { name: "day", type: "uint32" }, { name: "words", type: "uint64" },
   ],
+} as const;
+
+/** A host's consent for bots in one room to show drawings to a hosted model. */
+export const modelBotsTypes = {
+  ModelBots: [{ name: "player", type: "address" }, { name: "sessionKey", type: "address" }, { name: "roomId", type: "uint256" }],
 } as const;
 
 export const voteTypes = {
