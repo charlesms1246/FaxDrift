@@ -27,7 +27,7 @@ struct Room {
     uint64 deadline;
     uint64 firstChain;
     bytes32 dictHash;
-    bytes32 inviteHash;
+    address inviteKey; // zero is open; otherwise joiners need its signature over their own address
     bool active; // false until an over-quota room is paid for
     bool staked; // seats are filled only through the staking contract
     uint64 fee; // fixed at creation for an over-quota room
@@ -99,7 +99,7 @@ struct RoomView {
     uint32 readSecs;
     bool botsAllowed;
     bytes32 dictHash;
-    bytes32 inviteHash;
+    address inviteKey;
 }
 
 struct ChainView {
@@ -143,13 +143,17 @@ struct State {
     mapping(uint32 => PoolMode) poolMode;
     mapping(uint32 => mapping(address => mapping(uint256 => uint256))) turnsOnDay;
     mapping(uint64 => mapping(address => uint256)) roomRelay;
-    mapping(address => uint256) rewardOwed;
+    mapping(address => uint256) rewardEarned; // token units, only ever grows
+    mapping(address => bytes32) rewardPaid; // euint64 total that actually moved
+    mapping(address => mapping(uint256 => bytes32)) rewardPaidOn; // euint64, per UTC day
+    mapping(uint256 => bytes32) totalPaidOn; // euint64, per UTC day
 }
 
 struct RewardConfig {
     address token; // ERC-7984, zero disables rewards
     uint64 ratePerPoint;
-    uint64 capPerCall;
+    uint64 dailyBudget; // most the treasury sends per UTC day, to everyone together
+    uint64 playerDailyCap; // most one player receives per UTC day
 }
 
 interface IFaxDriftEvents {
@@ -171,8 +175,8 @@ interface IFaxDriftEvents {
     event ChainPrinted(uint256 indexed chainId);
     event ChainScored(uint256 indexed chainId);
     event Points(uint256 indexed chainId, address indexed player, uint32 relay, uint32 rarity);
-    event RewardSent(address indexed player, uint64 requested);
-    event RewardOwed(address indexed player, uint64 amount);
+    event RewardEarned(address indexed player, uint256 amount);
+    event RewardClaimed(address indexed player);
     event RoomPending(uint256 indexed roomId, uint64 fee);
     event PaymentRequested(uint256 indexed roomId, bytes32 paid);
     event RoomActivated(uint256 indexed roomId);
@@ -215,6 +219,5 @@ interface IFaxDriftErrors {
     error DayOver();
     error TurnLimit();
     error NothingOwed();
-    error NotPlayer();
     error AlreadySet();
 }

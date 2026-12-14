@@ -7,7 +7,8 @@ import { deployFaxDrift } from "./lib";
 
 const CUSDT = "0x4E7B06D78965594eB5EF5414c357ca21E1554491";
 const RATE_PER_POINT = 100_000n; // 0.1 cUSDT
-const CAP_PER_CALL = 10_000_000n; // 10 cUSDT
+const DAILY_BUDGET = 20_000_000n; // 20 cUSDT a day for everyone
+const PLAYER_DAILY_CAP = 2_000_000n; // 2 cUSDT a day each
 const TREASURY = 1_000_000_000n; // 1,000 cUSDT
 const POOL_LENGTH = 5;
 const DAILY_TURNS = 3;
@@ -68,12 +69,12 @@ async function main() {
 
   const hash = await dictionaryHash();
   const token = await rewardToken();
-  const { game, libraries } = await deployFaxDrift(token, RATE_PER_POINT, CAP_PER_CALL);
+  const { game, libraries } = await deployFaxDrift(token, RATE_PER_POINT, DAILY_BUDGET, PLAYER_DAILY_CAP);
   const address = await game.getAddress();
   const record = {
     address,
     libraries,
-    constructorArgs: [token, RATE_PER_POINT.toString(), CAP_PER_CALL.toString()],
+    constructorArgs: [token, ...[RATE_PER_POINT, DAILY_BUDGET, PLAYER_DAILY_CAP].map(String)],
     dictHash: hash,
     stakedRooms: "",
     block: (await game.deploymentTransaction()!.wait())!.blockNumber,

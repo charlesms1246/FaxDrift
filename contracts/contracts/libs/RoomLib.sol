@@ -17,8 +17,8 @@ library RoomLib {
         external
         returns (uint64 roomId)
     {
-        (uint8 seats, uint32 drawSecs, uint32 readSecs, bytes32 dictHash, bytes32 inviteHash, bool botsAllowed) =
-            abi.decode(data, (uint8, uint32, uint32, bytes32, bytes32, bool));
+        (uint8 seats, uint32 drawSecs, uint32 readSecs, bytes32 dictHash, address inviteKey, bool botsAllowed) =
+            abi.decode(data, (uint8, uint32, uint32, bytes32, address, bool));
         if (seats < 4 || seats > 12 || drawSecs < 30 || drawSecs > 1 days || readSecs < 20 || readSecs > 1 days) {
             revert IFaxDriftErrors.BadParams();
         }
@@ -41,7 +41,7 @@ library RoomLib {
         r.steps = steps;
         r.chains = chains;
         r.dictHash = dictHash;
-        r.inviteHash = inviteHash;
+        r.inviteKey = inviteKey;
         for (uint64 i = 0; i < chains; ++i) {
             Chain storage c = st.chains[firstChain + i];
             c.roomId = roomId;
@@ -56,7 +56,8 @@ library RoomLib {
         }
     }
 
-    function join(State storage st, uint64 roomId, address player, bytes32 secret, bool isBot, bool viaStaking)
+    /// @param invite the address that signed this player's invite, already recovered by the caller
+    function join(State storage st, uint64 roomId, address player, address invite, bool isBot, bool viaStaking)
         external
     {
         Room storage r = st.rooms[roomId];
@@ -65,7 +66,8 @@ library RoomLib {
         if (r.staked != viaStaking) revert IFaxDriftErrors.StakedRoom();
         if (r.joined == r.seats) revert IFaxDriftErrors.RoomFull();
         if (st.seatOf[roomId][player] != 0) revert IFaxDriftErrors.AlreadySeated();
-        if (r.inviteHash != 0 && keccak256(abi.encode(secret)) != r.inviteHash) revert IFaxDriftErrors.BadInvite();
+        // the staking contract checks the invite itself, before it takes the stake
+        if (!viaStaking && r.inviteKey != address(0) && invite != r.inviteKey) revert IFaxDriftErrors.BadInvite();
         if (isBot && !r.botsAllowed) revert IFaxDriftErrors.BotsNotAllowed();
 
         uint8 seat = r.joined++;

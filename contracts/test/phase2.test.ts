@@ -2,7 +2,7 @@ import { FhevmType } from "@fhevm/hardhat-plugin";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
-import { Kind, Player, World, playRoom, realFor, record, roomData, secretData, slotsOf, stats, unpackWords, warp } from "./helpers";
+import { Kind, Player, World, invite, playRoom, realFor, record, roomData, slotsOf, stats, unpackWords, warp } from "./helpers";
 
 const STAKE = 1_000n;
 
@@ -39,7 +39,7 @@ describe("paid rooms", () => {
     return (await w.game.roomCount()) as bigint;
   };
   const join = async (p: Player, roomId: bigint) =>
-    (await w.batch([await w.move(p, Kind.JoinRoom, roomId, 0, { data: secretData() })]))[0].error;
+    (await w.batch([await w.move(p, Kind.JoinRoom, roomId)]))[0].error;
 
   before(async () => {
     w = await World.create(3);
@@ -94,38 +94,99 @@ describe("paid rooms", () => {
   });
 });
 
-describe("a token that stops working", () => {
-  it("cannot block settlement; the reward is claimed later", async () => {
-    const w = await World.create(4);
-    await (await w.game.createPool(3, ethers.id("dict"))).wait();
-    await (await w.token.mint(w.address, 1_000_000)).wait();
+describe("rewards", () => {
+  /** One daily-style chain where the two readers of a drawing pick different words. */
+  async function earn(w: World, chainId: bigint) {
     const [a, b, c, d] = w.players as Player[];
     const take = async (p: Player) => w.ok([await w.move(p, Kind.TakeTurn, 0)]);
     await take(a!);
-    await w.ok([await w.words(a!, 1n, 0, [1])]);
+    await w.ok([await w.words(a!, chainId, 0, [1])]);
     await take(b!);
-    await w.ok([await w.drawing(b!, 1n, 1, 1n, 0n)]);
+    await w.ok([await w.drawing(b!, chainId, 1, 1n, await realFor(w, chainId, 1, b!, [1]))]);
     await take(c!);
     await take(d!);
-    // a drawer who sent no real words leaves repeated zero ids, so pick two different ones
-    const card = [...new Set(slotsOf(await w.peek(FhevmType.euint128, (await w.game.page(1n, 1)).card)))];
-    await w.ok([await w.words(c!, 1n, 2, [card[0]!])]);
-    await w.ok([await w.words(d!, 1n, 2, [card[1]!])]);
+    // only the drawer's one real word and the five decoys count, so avoid the two free slots
+    const page = await w.game.page(chainId, 1);
+    const card = slotsOf(await w.peek(FhevmType.euint128, page.card));
+    const mask = Number(await w.peek(FhevmType.euint8, page.slotMask));
+    const free = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => (mask >> i) & 1).slice(1);
+    const usable = [...new Set(card.filter((_, i) => !free.includes(i)))];
+    await w.ok([await w.words(c!, chainId, 2, [usable[0]!])]);
+    await w.ok([await w.words(d!, chainId, 2, [usable[1]!])]);
     await warp(601);
+    return w.settle([chainId]);
+  }
+  const claim = async (w: World, p: Player) => (await w.game.claimReward(p.address)).wait();
+  const earned = async (w: World, p: Player): Promise<bigint> => w.game.rewardEarned(p.address);
+
+  it("never writes off a debt the treasury could not pay", async () => {
+    const w = await World.create(4);
+    await (await w.game.createPool(3, ethers.id("dict"))).wait();
+    const [a, , c] = w.players as Player[];
+    await (await w.token.mint(w.address, 4)).wait();
+    await earn(w, 1n);
+    const owed = await earned(w, c!);
+    expect(owed).to.be.greaterThan(4n);
     await (await w.token.setPaused(true)).wait();
-    const { expected } = await w.settle([1n]);
-    expect((await w.game.chain(1n)).settled).to.eq(true);
-    const owed = BigInt(expected.get(c!.address)!.rarity) * 10n;
-    expect(owed).to.be.greaterThan(0n);
-    expect(await w.game.rewardOwed(c!.address)).to.eq(owed);
     await expect(w.game.claimReward(c!.address)).to.be.reverted;
-    expect(await w.game.rewardOwed(c!.address)).to.eq(owed);
     await (await w.token.setPaused(false)).wait();
-    await expect(w.game.connect(w.relayer).claimReward(c!.address)).to.be.revertedWithCustomError(w.game, "NotPlayer");
-    // the owner may push it for a player without gas; the money still only goes to the player
-    await (await w.game.claimReward(c!.address)).wait();
+    // too little in the treasury: the token moves nothing, and nothing is marked as paid
+    await claim(w, c!);
+    expect(await balance(w, c!.address, c!.wallet)).to.eq(0n);
+    await (await w.token.mint(w.address, 1_000_000)).wait();
+    await claim(w, c!);
+    await claim(w, c!);
     expect(await balance(w, c!.address, c!.wallet)).to.eq(owed);
-    await expect(w.game.claimReward(c!.address)).to.be.revertedWithCustomError(w.game, "NothingOwed");
+    await expect(w.game.claimReward(a!.address)).to.be.revertedWithCustomError(w.game, "NothingOwed");
+  });
+
+  it("holds each player and the whole treasury to a daily limit", async () => {
+    const w = await World.create(4, 10n, 9n, 6n);
+    await (await w.game.createPool(3, ethers.id("dict"))).wait();
+    await (await w.token.mint(w.address, 1_000_000)).wait();
+    const [, , c, d] = w.players as Player[];
+    await nextDay();
+    await earn(w, 1n);
+    const owed = await earned(w, c!);
+    expect(owed).to.be.greaterThan(6n);
+    const paid = async (p: Player) => balance(w, p.address, p.wallet);
+    await claim(w, c!);
+    await claim(w, c!);
+    expect(await paid(c!)).to.eq(6n);
+    await claim(w, d!);
+    expect(await paid(d!)).to.eq(3n);
+    await nextDay();
+    await claim(w, c!);
+    expect(await paid(c!)).to.eq(owed < 12n ? owed : 12n);
+    // lowering a limit below what already went out today pays nothing rather than wrapping
+    await (await w.game.setReward(10, 1, 1)).wait();
+    await claim(w, d!);
+    expect(await paid(d!)).to.eq(3n);
+  });
+});
+
+describe("a drawer who swaps the real words", () => {
+  it("scores nothing for that drawing", async () => {
+    const w = await World.create(4);
+    await (await w.game.createPool(3, ethers.id("dict"))).wait();
+    const [a, b, c, d] = w.players as Player[];
+    const take = async (p: Player) => w.ok([await w.move(p, Kind.TakeTurn, 0)]);
+    await take(a!);
+    await w.ok([await w.words(a!, 1n, 0, [1, 2, 3])]);
+    await take(b!);
+    await w.ok([await w.drawing(b!, 1n, 1, 1n, await realFor(w, 1n, 1, b!, [1, 2, 9]))]);
+    await take(c!);
+    await take(d!);
+    await w.ok([await w.words(c!, 1n, 2, [1, 2, 9])]);
+    await w.ok([await w.words(d!, 1n, 2, [1])]);
+    await warp(601);
+    await (await w.game.printChain(1n)).wait();
+    const r = await w.reveal(1n);
+    await (await w.game.finalize([1n], [r.clear], [r.proof])).wait();
+    for (const p of w.players) {
+      expect(await w.game.score(p.address)).to.eq(0n);
+      expect(await w.game.rarityScore(p.address)).to.eq(0n);
+    }
   });
 });
 
@@ -190,11 +251,11 @@ describe("staked rooms", () => {
     return (await w.game.roomCount()) as bigint;
   };
   const enter = async (roomId: bigint, p: Player) =>
-    record("stake enter", await (await staking.connect(p.wallet).enter(roomId, ethers.ZeroHash)).wait());
+    record("stake enter", await (await staking.connect(p.wallet).enter(roomId, "0x")).wait());
   const confirm = async (roomId: bigint, p: Player) =>
     record(
       "stake confirm",
-      await (await staking.confirm(roomId, p.address, ...(await proofOf((await staking.entries(roomId, p.address)).paid)))).wait(),
+      await (await staking.confirm(roomId, p.address, ...(await proofOf(await staking.pendingStake(roomId, p.address))))).wait(),
     );
   const sit = async (roomId: bigint, players: Player[]) => {
     for (const p of players) {
@@ -207,13 +268,28 @@ describe("staked rooms", () => {
 
   it("can only be set up once and only fills through the escrow", async () => {
     await expect(w.game.setStakedRooms(w.owner.address)).to.be.revertedWithCustomError(w.game, "AlreadySet");
-    await expect(w.game.seatStaked(1, w.owner.address, ethers.ZeroHash)).to.be.revertedWithCustomError(w.game, "StakedRoom");
+    await expect(w.game.seatStaked(1, w.owner.address)).to.be.revertedWithCustomError(w.game, "StakedRoom");
     await expect(w.game.createStakedRoom(w.owner.address, roomData())).to.be.revertedWithCustomError(w.game, "StakedRoom");
     const roomId = await open();
     expect((await w.game.room(roomId)).botsAllowed).to.eq(false);
-    const free = await w.move(w.players[1]!, Kind.JoinRoom, roomId, 0, { data: secretData() });
+    const free = await w.move(w.players[1]!, Kind.JoinRoom, roomId);
     expect((await w.batch([free]))[0].error).to.eq("StakedRoom");
-    await expect(staking.connect(w.players[1]!.key.connect(ethers.provider)).enter(roomId, ethers.ZeroHash)).to.be.reverted;
+    await expect(staking.connect(w.players[1]!.key.connect(ethers.provider)).enter(roomId, "0x")).to.be.reverted;
+  });
+
+  it("asks for the invite before taking a stake", async () => {
+    const [a, b] = w.players as Player[];
+    const key = ethers.Wallet.createRandom();
+    await (await staking.connect(a!.wallet).create(roomData({ invite: key.address }), STAKE)).wait();
+    const roomId: bigint = await w.game.roomCount();
+    const enterWith = async (p: Player, sig: string) => staking.connect(p.wallet).enter(roomId, sig);
+    await expect(enterWith(b!, await invite(w, key, roomId, a!))).to.be.revertedWithCustomError(staking, "BadInvite");
+    await (await enterWith(b!, await invite(w, key, roomId, b!))).wait();
+    await confirm(roomId, b!);
+    expect(await staking.seated(roomId, b!.address)).to.eq(true);
+    await warp(86401);
+    await (await staking.cancel(roomId)).wait();
+    await claim(roomId, b!);
   });
 
   it("seats only proven stakes, pays the best relay score and empties the escrow", async () => {
@@ -229,7 +305,7 @@ describe("staked rooms", () => {
     await enter(roomId, e!);
     await expect(enter(roomId, e!)).to.be.revertedWithCustomError(staking, "AlreadyIn");
     await confirm(roomId, d!);
-    const late = await proofOf((await staking.entries(roomId, e!.address)).paid);
+    const late = await proofOf(await staking.pendingStake(roomId, e!.address));
     await confirm(roomId, e!); // paid, but the table is full now
     expect(await staking.owed(roomId, e!.address)).to.eq(STAKE);
     await claim(roomId, e!);
@@ -326,7 +402,7 @@ describe("team relay", () => {
       const w = await World.create(seats);
       await w.ok([await w.move(w.players[0]!, Kind.CreateTeamRoom, 0, 0, { data: roomData({ seats }) })]);
       const roomId: bigint = await w.game.roomCount();
-      for (const p of w.players) await w.ok([await w.move(p, Kind.JoinRoom, roomId, 0, { data: secretData() })], "team join");
+      for (const p of w.players) await w.ok([await w.move(p, Kind.JoinRoom, roomId)], "team join");
       const chains: bigint[] = [...(await w.game.chainsOf(roomId))];
       expect(chains).to.have.length(2);
       const [teams, steps] = await w.game.roomShape(roomId);

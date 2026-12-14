@@ -13,6 +13,7 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {RoomLib} from "./libs/RoomLib.sol";
 import {PoolLib} from "./libs/PoolLib.sol";
 import {PrintLib} from "./libs/PrintLib.sol";
+import {RewardLib} from "./libs/RewardLib.sol";
 import "./FaxDriftTypes.sol";
 
 /// @title Fax Drift: a telephone drawing game where only the next player can read your page.
@@ -43,6 +44,7 @@ contract FaxDrift is
         "Move(address player,address sessionKey,uint64 nonce,uint64 deadline,uint8 kind,uint256 target,uint32 step,bytes32 dataHash,bytes32 handlesHash,bytes32 proofHash,bytes32 sealedHash)"
     );
     bytes32 private constant DELEGATE_TYPEHASH = keccak256("Delegate(address player,address sessionKey,uint64 expiry)");
+    bytes32 private constant INVITE_TYPEHASH = keccak256("Invite(uint256 roomId,address player)");
     bytes32 private constant REVOKE_TYPEHASH = keccak256("Revoke(address player,address sessionKey)");
 
     uint256 private constant MAX_SESSION = 31 days;
@@ -58,13 +60,13 @@ contract FaxDrift is
     mapping(address => mapping(uint64 => bool)) public nonceUsed;
     mapping(address => bool) public isBot;
 
-    constructor(address rewardToken, uint64 ratePerPoint, uint64 capPerCall)
+    constructor(address rewardToken, uint64 ratePerPoint, uint64 dailyBudget, uint64 playerDailyCap)
         EIP712("FaxDrift", "1")
         Ownable(msg.sender)
     {
-        // a token without code would make every rewarding finalize revert
+        // a token without code would make every claim and payment revert
         if (rewardToken != address(0) && rewardToken.code.length == 0) revert BadParams();
-        reward = RewardConfig(rewardToken, ratePerPoint, capPerCall);
+        reward = RewardConfig(rewardToken, ratePerPoint, dailyBudget, playerDailyCap);
     }
 
     // ---------------------------------------------------------------- admin
@@ -97,9 +99,10 @@ contract FaxDrift is
         stakedRooms = staking;
     }
 
-    function setReward(uint64 ratePerPoint, uint64 capPerCall) external onlyOwner {
+    function setReward(uint64 ratePerPoint, uint64 dailyBudget, uint64 playerDailyCap) external onlyOwner {
         reward.ratePerPoint = ratePerPoint;
-        reward.capPerCall = capPerCall;
+        reward.dailyBudget = dailyBudget;
+        reward.playerDailyCap = playerDailyCap;
     }
 
     function withdrawRewards(address to, uint64 amount) external onlyOwner nonReentrant {
@@ -180,8 +183,8 @@ contract FaxDrift is
         } else if (kind == KIND_CREATE_TEAM_ROOM) {
             RoomLib.create(_state, m.player, m.data, _feeFor(m.player), false, true);
         } else if (kind == KIND_JOIN_ROOM) {
-            bytes32 secret = abi.decode(m.data, (bytes32));
-            RoomLib.join(_state, _id64(m.target), m.player, secret, isBot[m.player], false);
+            address invite = _inviteSigner(m.target, m.player, m.data);
+            RoomLib.join(_state, _id64(m.target), m.player, invite, isBot[m.player], false);
         } else if (kind == KIND_TAKE_TURN) {
             if (m.target >= _state.poolCount) revert UnknownPool();
             PoolLib.takeTurn(_state, uint32(m.target), m.player);
@@ -207,7 +210,7 @@ contract FaxDrift is
         external
         nonReentrant
     {
-        PrintLib.finalize(_state, reward, chainIds, cleartexts, proofs);
+        PrintLib.finalize(_state, reward.ratePerPoint, chainIds, cleartexts, proofs);
     }
 
     // ---------------------------------------------------------------- paid and staked rooms
@@ -252,25 +255,15 @@ contract FaxDrift is
         return RoomLib.create(_state, host, data, _feeFor(host), true, false);
     }
 
-    function seatStaked(uint256 roomId, address player, bytes32 secret) external {
+    /// @dev The staking contract has checked the invite before taking the stake.
+    function seatStaked(uint256 roomId, address player) external {
         if (msg.sender != stakedRooms) revert StakedRoom();
-        RoomLib.join(_state, _id64(roomId), player, secret, isBot[player], true);
+        RoomLib.join(_state, _id64(roomId), player, address(0), isBot[player], true);
     }
 
-    /**
-     * @notice Sends a reward that could not be paid when its chain settled. A short treasury moves
-     *         nothing without saying so, so a stranger must not be able to trigger this and wipe the debt.
-     */
+    /// @notice Anyone may push a player's rewards; they only ever go to the player.
     function claimReward(address player) external nonReentrant {
-        if (msg.sender != player && msg.sender != owner()) revert NotPlayer();
-        uint256 amount = _state.rewardOwed[player];
-        if (amount == 0 || amount > type(uint64).max) revert NothingOwed();
-        _state.rewardOwed[player] = 0;
-        address token = reward.token;
-        euint64 value = FHE.asEuint64(uint64(amount));
-        FHE.allowTransient(value, token);
-        IERC7984(token).confidentialTransfer(player, value);
-        emit RewardSent(player, uint64(amount));
+        RewardLib.claim(_state, reward, player);
     }
 
     // ---------------------------------------------------------------- views
@@ -295,8 +288,20 @@ contract FaxDrift is
         return _state.roomRelay[_id64(roomId)][player];
     }
 
-    function rewardOwed(address player) external view returns (uint256) {
-        return _state.rewardOwed[player];
+    /// @notice Everything a player has ever earned, in token units.
+    function rewardEarned(address player) external view returns (uint256) {
+        return _state.rewardEarned[player];
+    }
+
+    /// @notice euint64 handle of what has reached the player so far; only the player can decrypt it.
+    function rewardPaid(address player) external view returns (bytes32) {
+        return _state.rewardPaid[player];
+    }
+
+    /// @notice True if `sig` is the room's invite for this player, or the room needs none.
+    function checkInvite(uint256 roomId, address player, bytes calldata sig) external view returns (bool) {
+        address key = _state.rooms[_id64(roomId)].inviteKey;
+        return key == address(0) || _inviteSigner(roomId, player, sig) == key;
     }
 
     function handlesOf(uint256 chainId) external view returns (bytes32[] memory) {
@@ -319,7 +324,7 @@ contract FaxDrift is
             r.readSecs,
             r.botsAllowed,
             r.dictHash,
-            r.inviteHash
+            r.inviteKey
         );
     }
 
@@ -435,6 +440,13 @@ contract FaxDrift is
             )
         );
         _requireSigner(m.sessionKey, digest, m.sig);
+    }
+
+    /// @dev The signature names the joiner, so one seen in calldata is useless to anyone else.
+    function _inviteSigner(uint256 roomId, address player, bytes memory sig) private view returns (address) {
+        bytes32 digest = _hashTypedDataV4(keccak256(abi.encode(INVITE_TYPEHASH, roomId, player)));
+        (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, sig);
+        return err == ECDSA.RecoverError.NoError ? signer : address(0);
     }
 
     /// @dev Bot-hosted rooms do not count against any quota.

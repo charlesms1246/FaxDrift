@@ -9,7 +9,8 @@ import {RoomView, ChainView} from "./FaxDriftTypes.sol";
 
 interface IStakedGame {
     function createStakedRoom(address host, bytes calldata data) external returns (uint256);
-    function seatStaked(uint256 roomId, address player, bytes32 secret) external;
+    function seatStaked(uint256 roomId, address player) external;
+    function checkInvite(uint256 roomId, address player, bytes calldata sig) external view returns (bool);
     function room(uint256 roomId) external view returns (RoomView memory);
     function roomStatus(uint256 roomId) external view returns (bool active, bool staked, uint64 fee, bytes32 paid);
     function seatsOf(uint256 roomId) external view returns (address[] memory);
@@ -43,19 +44,13 @@ contract StakedRooms is ZamaEthereumConfig, ReentrancyGuardTransient {
         uint40 createdAt;
         uint40 filledAt;
         uint64 stake;
-        bytes32 inviteHash;
-    }
-
-    struct Entry {
-        bytes32 paid; // pending ebool
-        bytes32 secret;
     }
 
     IStakedGame public immutable game;
     IERC7984 public immutable token;
 
     mapping(uint256 => Table) public tables;
-    mapping(uint256 => mapping(address => Entry)) public entries;
+    mapping(uint256 => mapping(address => bytes32)) public pendingStake; // ebool "did it move"
     mapping(uint256 => mapping(address => bool)) public seated;
     mapping(uint256 => mapping(address => uint256)) public owed;
 
@@ -91,17 +86,17 @@ contract StakedRooms is ZamaEthereumConfig, ReentrancyGuardTransient {
         if (stake == 0 || stake > type(uint64).max / 12) revert BadStake();
         roomId = game.createStakedRoom(msg.sender, roomData);
         RoomView memory r = game.room(roomId);
-        tables[roomId] = Table(Status.Open, r.seats, 0, uint40(block.timestamp), 0, stake, r.inviteHash);
+        tables[roomId] = Table(Status.Open, r.seats, 0, uint40(block.timestamp), 0, stake);
         emit StakedRoomCreated(roomId, msg.sender, stake);
     }
 
     /// @notice The player's own wallet stakes, after making this contract a token operator.
-    function enter(uint256 roomId, bytes32 secret) external nonReentrant {
+    function enter(uint256 roomId, bytes calldata inviteSig) external nonReentrant {
         Table storage t = tables[roomId];
         if (t.status != Status.Open) revert NotOpen();
         if (t.seated == t.seats) revert Full();
-        if (seated[roomId][msg.sender] || entries[roomId][msg.sender].paid != 0) revert AlreadyIn();
-        if (t.inviteHash != 0 && keccak256(abi.encode(secret)) != t.inviteHash) revert BadInvite();
+        if (seated[roomId][msg.sender] || pendingStake[roomId][msg.sender] != 0) revert AlreadyIn();
+        if (!game.checkInvite(roomId, msg.sender, inviteSig)) revert BadInvite();
         if (game.isBot(msg.sender)) revert BotsNotAllowed();
         (bool active,,,) = game.roomStatus(roomId);
         if (!active) revert Inactive();
@@ -112,7 +107,7 @@ contract StakedRooms is ZamaEthereumConfig, ReentrancyGuardTransient {
         ebool paid = FHE.eq(moved, t.stake);
         FHE.allowThis(paid);
         FHE.makePubliclyDecryptable(paid);
-        entries[roomId][msg.sender] = Entry(ebool.unwrap(paid), secret);
+        pendingStake[roomId][msg.sender] = ebool.unwrap(paid);
         emit StakeRequested(roomId, msg.sender, ebool.unwrap(paid));
     }
 
@@ -124,13 +119,13 @@ contract StakedRooms is ZamaEthereumConfig, ReentrancyGuardTransient {
         external
         nonReentrant
     {
-        Entry memory entry = entries[roomId][player];
-        if (entry.paid == 0) revert NoPayment();
+        bytes32 pending = pendingStake[roomId][player];
+        if (pending == 0) revert NoPayment();
         if (cleartext.length != 32) revert BadCleartext();
         bytes32[] memory handles = new bytes32[](1);
-        handles[0] = entry.paid;
+        handles[0] = pending;
         FHE.checkSignatures(handles, cleartext, proof);
-        delete entries[roomId][player];
+        delete pendingStake[roomId][player];
 
         bool paid = abi.decode(cleartext, (bool));
         Table storage t = tables[roomId];
@@ -138,7 +133,7 @@ contract StakedRooms is ZamaEthereumConfig, ReentrancyGuardTransient {
         if (take) {
             seated[roomId][player] = true;
             if (++t.seated == t.seats) t.filledAt = uint40(block.timestamp);
-            game.seatStaked(roomId, player, entry.secret);
+            game.seatStaked(roomId, player);
         } else if (paid) {
             owed[roomId][player] += t.stake;
         }

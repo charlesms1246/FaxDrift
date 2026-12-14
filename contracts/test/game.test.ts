@@ -1,7 +1,7 @@
 import { FhevmType } from "@fhevm/hardhat-plugin";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
-import { Kind, Player, World, now, openRoom, playRoom, realFor, revokeTypes, roomData, secretData, slotsOf, stats, unpackWords, warp } from "./helpers";
+import { Kind, Player, World, invite, now, openRoom, playRoom, realFor, revokeTypes, roomData, slotsOf, stats, unpackWords, warp } from "./helpers";
 
 const { euint8, euint64, euint128 } = FhevmType;
 
@@ -212,12 +212,15 @@ describe("FaxDrift", () => {
     const w = await World.create(6);
     const [a, b, c, d, e, bot] = w.players as Player[];
     await (await w.game.setBot(bot!.address, true)).wait();
-    const secret = ethers.id("invite");
-    const invite = ethers.keccak256(secret);
-    await w.ok([await w.move(a!, Kind.CreateRoom, 0, 0, { data: roomData({ invite, bots: false }) })]);
-    const join = async (p: Player, s = secret) =>
-      (await w.batch([await w.move(p, Kind.JoinRoom, 1, 0, { data: secretData(s) })]))[0].error;
-    expect(await join(a!, ethers.id("guess"))).to.eq("BadInvite");
+    const key = ethers.Wallet.createRandom();
+    await w.ok([await w.move(a!, Kind.CreateRoom, 0, 0, { data: roomData({ invite: key.address, bots: false }) })]);
+    const join = async (p: Player, data?: string) =>
+      (await w.batch([await w.move(p, Kind.JoinRoom, 1, 0, { data: data ?? (await invite(w, key, 1, p)) })]))[0].error;
+    expect(await join(a!, "0x")).to.eq("BadInvite");
+    expect(await join(a!, await invite(w, ethers.Wallet.createRandom(), 1, a!))).to.eq("BadInvite");
+    expect(await join(a!, await invite(w, key, 2, a!))).to.eq("BadInvite");
+    // the signature a would post is in public calldata; it admits nobody else
+    expect(await join(b!, await invite(w, key, 1, a!))).to.eq("BadInvite");
     expect(await join(bot!)).to.eq("BotsNotAllowed");
     expect(await join(a!)).to.eq("");
     expect(await join(a!)).to.eq("AlreadySeated");
@@ -243,7 +246,7 @@ describe("FaxDrift", () => {
     let chainId: bigint;
     let prompt: number[];
     before(async () => {
-      w = await World.create(8, 10n, 1_000_000n);
+      w = await World.create(8);
       await (await w.game.createPool(3, ethers.id("dict"))).wait();
       await (await w.token.mint(w.address, 1_000_000)).wait();
     });
@@ -259,7 +262,7 @@ describe("FaxDrift", () => {
       const first = await take(a!);
       chainId = first.chainId;
       expect(first.step).to.eq(0);
-      prompt = slotsOf(await w.decrypt(euint128, (await w.game.page(chainId, 0)).card, a!)).slice(0, 2);
+      prompt = slotsOf(await w.decrypt(euint128, (await w.game.page(chainId, 0)).card, a!)).slice(0, 3);
       await w.ok([await w.words(a!, chainId, 0, prompt)], "pool words (single move)");
 
       expect(await take(b!)).to.deep.eq({ chainId, step: 1 });
@@ -290,7 +293,13 @@ describe("FaxDrift", () => {
           ? 0n
           : fhevm.userDecryptEuint(euint64 as any, handle, await w.token.getAddress(), p.wallet);
       };
-      for (const p of [c!, d!, e!]) expect(await balance(p)).to.eq(BigInt(expected.get(p.address)!.rarity) * 10n);
+      for (const p of [c!, d!, e!]) {
+        const earned = BigInt(expected.get(p.address)!.rarity) * 10n;
+        expect(await w.game.rewardEarned(p.address)).to.eq(earned);
+        if (earned === 0n) continue;
+        await (await w.game.claimReward(p.address)).wait();
+        expect(await balance(p)).to.eq(earned);
+      }
 
       const paid = await balance(c!);
       await (await w.game.finalize([chainId], [reveals[0]!.clear], [reveals[0]!.proof])).wait();
@@ -316,10 +325,12 @@ describe("FaxDrift", () => {
         const [drawer, ...readers] = rest.slice(d * 4, d * 4 + 4);
         const step = 2 * d + 1;
         expect(await turn(drawer!)).to.eq(step);
-        await big.ok([await big.drawing(drawer!, 1n, step, 7n, await realFor(big, 1n, step, drawer!, [10, 20, 30]))]);
+        const got = unpackWords(await big.decrypt(euint64, (await big.game.page(1n, step - 1)).words, drawer!));
+        await big.ok([await big.drawing(drawer!, 1n, step, 7n, await realFor(big, 1n, step, drawer!, got))]);
         for (const r of readers) expect(await turn(r)).to.eq(step + 1);
         const card = slotsOf(await big.peek(euint128, (await big.game.page(1n, step)).card));
-        for (const [i, r] of readers.entries()) await big.ok([await big.words(r, 1n, step + 1, [card[i]!])]);
+        // three words each, so the next drawer has no free mask slot
+        for (const [i, r] of readers.entries()) await big.ok([await big.words(r, 1n, step + 1, card.slice(i, i + 3))]);
       }
       await warp(601);
       const { reveals } = await big.settle([1n]);

@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.27;
 
-import {FHE, euint64} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE} from "@fhevm/solidity/lib/FHE.sol";
 import {Impl} from "@fhevm/solidity/lib/Impl.sol";
-import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
 import {PoolLib} from "./PoolLib.sol";
 import "../FaxDriftTypes.sol";
 
-/// @notice Public reveal of finished chains, proof verification, scoring and rewards.
+/// @notice Public reveal of finished chains, proof verification, scoring and reward accrual.
 library PrintLib {
     uint256 private constant MAX_STEPS = 12;
     uint256 private constant MAX_HANDLES = 48;
     uint256 private constant MAX_CHAINS = 16;
-    // transfers chain on the treasury balance, so this bounds HCU depth; one chain has at most 12
-    uint256 private constant MAX_PAYEES = 12;
 
     /// @dev Position (index + 1, zero = absent) of each value inside a chain's handle list.
     struct Layout {
         bytes32[] handles;
         uint256 count;
         uint8[12] card; // prompt card at step 0, drawing card at odd steps
+        uint8[12] mask; // slot mask of a drawing
         uint8[3][12] words;
         address[3][12] reader;
     }
@@ -49,20 +47,16 @@ library PrintLib {
         emit IFaxDriftEvents.ChainPrinted(chainId);
     }
 
-    /// @dev Settled chains are skipped, so repeating a call changes nothing.
+    /// @dev Settled chains are skipped, so repeating a call changes nothing. No token is touched here.
     function finalize(
         State storage st,
-        RewardConfig storage reward,
+        uint256 ratePerPoint,
         uint256[] calldata chainIds,
         bytes[] calldata cleartexts,
         bytes[] calldata proofs
     ) external {
         if (chainIds.length > MAX_CHAINS) revert IFaxDriftErrors.TooMany();
         if (cleartexts.length != chainIds.length || proofs.length != chainIds.length) revert IFaxDriftErrors.BadParams();
-
-        address[] memory payees = new address[](MAX_PAYEES);
-        uint256[] memory points = new uint256[](MAX_PAYEES);
-        uint256 payeeCount;
 
         for (uint256 i = 0; i < chainIds.length; ++i) {
             if (chainIds[i] > type(uint64).max) revert IFaxDriftErrors.UnknownChain();
@@ -85,54 +79,13 @@ library PrintLib {
                 st.rarityScore[player] += t.rarity[j];
                 if (c.roomId != 0) st.roomRelay[c.roomId][player] += t.relay[j];
                 emit IFaxDriftEvents.Points(chainId, player, uint32(t.relay[j]), uint32(t.rarity[j]));
-                if (t.rarity[j] == 0) continue;
-                uint256 k;
-                while (k < payeeCount && payees[k] != player) ++k;
-                if (k == payeeCount) {
-                    if (payeeCount == MAX_PAYEES) revert IFaxDriftErrors.TooMany();
-                    payees[payeeCount++] = player;
+                uint256 earned = t.rarity[j] * ratePerPoint;
+                if (earned != 0) {
+                    st.rewardEarned[player] += earned;
+                    emit IFaxDriftEvents.RewardEarned(player, earned);
                 }
-                points[k] += t.rarity[j];
             }
             emit IFaxDriftEvents.ChainScored(chainId);
-        }
-        _pay(st, reward, payees, points, payeeCount);
-    }
-
-    /**
-     * @dev Settlement never depends on the token: whatever cannot be sent now is recorded as owed and
-     *      can be claimed later. A funded but short treasury moves an encrypted zero inside the token.
-     */
-    function _pay(
-        State storage st,
-        RewardConfig storage reward,
-        address[] memory payees,
-        uint256[] memory points,
-        uint256 count
-    ) private {
-        address token = reward.token;
-        if (count == 0 || token == address(0)) return;
-        bool funded;
-        try IERC7984(token).confidentialBalanceOf(address(this)) returns (euint64 balance) {
-            funded = FHE.isInitialized(balance);
-        } catch {}
-        uint256 left = reward.capPerCall;
-        uint256 rate = reward.ratePerPoint;
-        for (uint256 i = 0; i < count && left != 0; ++i) {
-            uint256 amount = points[i] * rate;
-            if (amount > left) amount = left;
-            if (amount == 0) continue;
-            left -= amount;
-            if (funded) {
-                euint64 value = FHE.asEuint64(uint64(amount));
-                FHE.allowTransient(value, token);
-                try IERC7984(token).confidentialTransfer(payees[i], value) {
-                    emit IFaxDriftEvents.RewardSent(payees[i], uint64(amount));
-                    continue;
-                } catch {}
-            }
-            st.rewardOwed[payees[i]] += amount;
-            emit IFaxDriftEvents.RewardOwed(payees[i], uint64(amount));
         }
     }
 
@@ -171,7 +124,7 @@ library PrintLib {
                 // a card nobody read stays secret, which also keeps the request within the KMS size limit
                 if (s + 1 < length && st.pages[chainId][s + 1].author != address(0)) {
                     l.card[s] = _push(l, p.b);
-                    if (p.c != 0) _push(l, p.c);
+                    if (p.c != 0) l.mask[s] = _push(l, p.c);
                 }
             }
         }
@@ -191,6 +144,8 @@ library PrintLib {
      * @dev A word counts once per page and only if it is on the card it was picked from.
      *      Relay: a picked word that is in the prompt scores for the reader and for that drawing's author.
      *      Rarity: with two or more readers, each word scores (readers - readers who picked it).
+     *      A drawing whose card does not carry the words its drawer received scores nothing at all, and
+     *      words in mask slots the drawer was free to fill (fewer than three received) never count.
      */
     function _score(State storage st, uint64 chainId, Layout memory l, bytes calldata clear)
         private
@@ -202,17 +157,19 @@ library PrintLib {
         t.rarity = new uint256[](MAX_STEPS * MAX_READERS);
         uint256[] memory prompt = l.words[0][0] == 0
             ? new uint256[](0)
-            : _picks(_value(clear, l.words[0][0]), _value(clear, l.card[0]));
+            : _picks(_value(clear, l.words[0][0]), _value(clear, l.card[0]), 0);
         uint256 length = st.chains[chainId].length;
         for (uint256 s = 2; s < length; s += 2) {
             // zero card: the drawing was blank, so nothing on this page can count
             if (l.card[s - 1] == 0) continue;
             uint256 card = _value(clear, l.card[s - 1]);
+            (bool honest, uint256 free) = _checkDrawer(l, clear, s, card);
+            if (!honest) continue;
             address drawer = st.pages[chainId][s - 1].author;
             uint256[][] memory picks = new uint256[][](MAX_READERS);
             uint256 readers;
             for (; readers < MAX_READERS && l.words[s][readers] != 0; ++readers) {
-                picks[readers] = _picks(_value(clear, l.words[s][readers]), card);
+                picks[readers] = _picks(_value(clear, l.words[s][readers]), card, free);
             }
             for (uint256 r = 0; r < readers; ++r) {
                 uint256 reader = _index(t, l.reader[s][r]);
@@ -234,8 +191,32 @@ library PrintLib {
         }
     }
 
-    /// @dev Distinct picked ids that appear on the card.
-    function _picks(uint256 words, uint256 card) private pure returns (uint256[] memory out) {
+    /**
+     * @dev The drawer of page s - 1 received the words of page s - 2 and had to put them, in order, in the
+     *      mask's slots from the lowest up. `free` marks the mask slots left over. With no mask (the page
+     *      before was blank) the card is all random and there is nothing to check.
+     */
+    function _checkDrawer(Layout memory l, bytes calldata clear, uint256 s, uint256 card)
+        private
+        pure
+        returns (bool honest, uint256 free)
+    {
+        if (l.mask[s - 1] == 0 || l.words[s - 2][0] == 0) return (true, 0);
+        uint256 mask = _value(clear, l.mask[s - 1]);
+        uint256 received = _value(clear, l.words[s - 2][0]);
+        uint256 count = (received >> 36) & 3;
+        uint256 n;
+        for (uint256 slot = 0; slot < 8; ++slot) {
+            if ((mask >> slot) & 1 == 0) continue;
+            if (n >= count) free |= 1 << slot;
+            else if ((card >> (12 * slot)) & 0xFFF != (received >> (12 * n)) & 0xFFF) return (false, 0);
+            ++n;
+        }
+        return (true, free);
+    }
+
+    /// @dev Distinct picked ids that appear on the card outside the excluded slots.
+    function _picks(uint256 words, uint256 card, uint256 excluded) private pure returns (uint256[] memory out) {
         uint256 count = (words >> 36) & 3;
         out = new uint256[](count);
         uint256 n;
@@ -243,7 +224,7 @@ library PrintLib {
             uint256 id = (words >> (12 * i)) & 0xFFF;
             bool onCard;
             for (uint256 j = 0; j < 8; ++j) {
-                if ((card >> (12 * j)) & 0xFFF == id) onCard = true;
+                if ((excluded >> j) & 1 == 0 && (card >> (12 * j)) & 0xFFF == id) onCard = true;
             }
             if (!onCard) continue;
             bool seen;

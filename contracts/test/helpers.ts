@@ -77,10 +77,10 @@ export class World {
     readonly domain: { name: string; version: string; chainId: bigint; verifyingContract: string },
   ) {}
 
-  static async create(count: number, rate = 10n, cap = 1_000_000n) {
+  static async create(count: number, rate = 10n, budget = 1_000_000n, playerCap = budget) {
     const [owner, relayer, ...rest] = await ethers.getSigners();
     const token = await (await ethers.getContractFactory("MockToken")).deploy();
-    const { game, libraries } = await deployFaxDrift(await token.getAddress(), rate, cap);
+    const { game, libraries } = await deployFaxDrift(await token.getAddress(), rate, budget, playerCap);
     const address = await game.getAddress();
     const domain = {
       name: "FaxDrift", version: "1",
@@ -245,10 +245,15 @@ export class World {
 
 export const roomData = (o: Partial<{ seats: number; drawSecs: number; readSecs: number; invite: string; bots: boolean }> = {}) =>
   coder.encode(
-    ["uint8", "uint32", "uint32", "bytes32", "bytes32", "bool"],
-    [o.seats ?? 4, o.drawSecs ?? 90, o.readSecs ?? 45, ethers.id("dict"), o.invite ?? ethers.ZeroHash, o.bots ?? true],
+    ["uint8", "uint32", "uint32", "bytes32", "address", "bool"],
+    [o.seats ?? 4, o.drawSecs ?? 90, o.readSecs ?? 45, ethers.id("dict"), o.invite ?? ethers.ZeroAddress, o.bots ?? true],
   );
-export const secretData = (secret = ethers.ZeroHash) => coder.encode(["bytes32"], [secret]);
+export const inviteTypes = {
+  Invite: [{ name: "roomId", type: "uint256" }, { name: "player", type: "address" }],
+};
+/** The joiner's client signs its own address with the key carried in the invite link. */
+export const invite = (w: World, key: HDNodeWallet, roomId: bigint | number, player: Player) =>
+  key.signTypedData(w.domain, inviteTypes, { roomId, player: player.address });
 
 const { euint8, euint64, euint128 } = FhevmType;
 
@@ -266,7 +271,7 @@ export async function openRoom(w: World, seats: number) {
   await w.ok([await w.move(w.players[0]!, Kind.CreateRoom, 0, 0, { data: roomData({ seats }) })], "createRoom");
   const roomId: bigint = await w.game.roomCount();
   for (const p of w.players.slice(0, seats)) {
-    await w.ok([await w.move(p, Kind.JoinRoom, roomId, 0, { data: secretData() })], "joinRoom");
+    await w.ok([await w.move(p, Kind.JoinRoom, roomId)], "joinRoom");
   }
   const chains: bigint[] = [...(await w.game.chainsOf(roomId))];
   return { roomId, chains };
