@@ -17,7 +17,9 @@ import { Relayer } from "./relayer.ts";
 import { Indexer, Stats } from "./stats.ts";
 import { BlobStore, Reports } from "./store.ts";
 import { Votes } from "./votes.ts";
+import { PromptSeeder, PromptVotes } from "./prompts.ts";
 
+const DAILY_POOL = 1n;
 const rpcUrl = env("RPC_URL");
 const chainId = Number(env("CHAIN_ID", "11155111"));
 const chain = defineChain({
@@ -40,6 +42,8 @@ const reports = new Reports(join(dataDir, "reports.jsonl"));
 const votes = new Votes(join(dataDir, "votes.jsonl"));
 await reports.load();
 await votes.load();
+const prompts = new PromptVotes(join(dataDir, "prompts.jsonl"));
+await prompts.load();
 
 const relayer = new Relayer({ contract, chainId, publicClient, walletClient, budget, blobs });
 every(Number(env("BATCH_MS", "3000")), "relayer", () => relayer.flush());
@@ -69,6 +73,11 @@ if (process.env.KEEPER_PRIVATE_KEY) {
     write: (functionName, args) => send({ address: contract, abi: gameAbi, functionName, args, account: keeperAccount }, functionName),
   });
   every(tickMs, "keeper", () => keeper.tick());
+
+  // The keeper is the contract's curator: it seeds tomorrow's daily roll with the top-voted prompt.
+  const seeder = new PromptSeeder(prompts, (day, words) =>
+    send({ address: contract, abi: gameAbi, functionName: "seedPrompt", args: [DAILY_POOL, day, words], account: keeperAccount }, "seedPrompt"));
+  every(60_000, "prompts", () => seeder.tick());
 
   if (process.env.STAKED_ROOMS && process.env.DEPLOY_BLOCK !== undefined) {
     const staked = envAddress("STAKED_ROOMS");
@@ -124,7 +133,7 @@ if (process.env.DEPLOY_BLOCK !== undefined) {
 
 const port = Number(env("PORT", "8787"));
 createRelayerServer({
-  relayer, blobs, reports, votes, stats, links: new Links(), budget, publicClient, walletClient, contract, chainId,
+  relayer, blobs, reports, votes, prompts, stats, links: new Links(), budget, publicClient, walletClient, contract, chainId,
   publicRpcUrl: env("PUBLIC_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com"),
   allowedOrigins: env("ALLOWED_ORIGINS", "http://localhost:5173").split(","),
   trustProxy: env("TRUST_PROXY", "0") === "1",

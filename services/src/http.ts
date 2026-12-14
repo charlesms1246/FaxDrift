@@ -1,7 +1,9 @@
 import { gameAbi } from "./chain.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { recoverTypedDataAddress, type Hex, type PublicClient, type WalletClient } from "viem";
-import { Award, eip712Domain, voteTypes } from "../../shared/src/codec.ts";
+import { Award, eip712Domain, packWords, promptTypes, voteTypes } from "../../shared/src/codec.ts";
+import { buildDictionary } from "../../shared/src/dictionary.ts";
+import type { PromptVotes } from "./prompts.ts";
 import { moveAbi } from "./abi.ts";
 import { BadRequest, address, bytes, move, object, uint } from "./parse.ts";
 import type { Relayer } from "./relayer.ts";
@@ -18,6 +20,7 @@ export interface ServerDeps {
   blobs: BlobStore;
   reports: Reports;
   votes: Votes;
+  prompts: PromptVotes;
   links: Links;
   stats: Stats;
   budget: Budget;
@@ -46,6 +49,9 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
     throw new BadRequest("invalid JSON");
   }
 }
+
+const WORD_COUNT = buildDictionary().words.length;
+const isWord = (i: number) => i >= 0 && i < WORD_COUNT;
 
 export function createRelayerServer(d: ServerDeps): Server {
   const reads = new RateLimit(120, 10);
@@ -109,6 +115,31 @@ export function createRelayerServer(d: ServerDeps): Server {
     return { status: 200, body: { ok: true } };
   }
 
+  async function votePrompt(raw: unknown) {
+    const v = object(raw);
+    const day = Number(uint(v.day, "day", 32));
+    if (day !== dayOf(Math.floor(Date.now() / 1000)) + 1) throw new BadRequest("votes are for tomorrow");
+    const ids = v.words;
+    // Dictionary ids only, so a prompt can never carry free text.
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3 || new Set(ids).size !== ids.length || !ids.every((i) => Number.isInteger(i) && isWord(i))) {
+      throw new BadRequest("invalid words");
+    }
+    const voter = address(v.voter, "voter");
+    const sessionKey = address(v.sessionKey, "sessionKey");
+    const words = [...(ids as number[])].sort((a, b) => a - b);
+    const signer = await recoverTypedDataAddress({
+      domain: eip712Domain(d.chainId, d.contract), types: promptTypes, primaryType: "PromptVote",
+      message: { voter, sessionKey, day, words: packWords(ids as number[]) }, signature: bytes(v.sig, "sig", 65),
+    }).catch(() => null);
+    if (signer !== sessionKey) throw new BadRequest("bad signature");
+    const expiry = (await d.publicClient.readContract({
+      address: d.contract, abi: moveAbi, functionName: "delegationExpiry", args: [voter, sessionKey],
+    })) as bigint;
+    if (expiry < BigInt(Math.floor(Date.now() / 1000))) throw new BadRequest("session expired");
+    await d.prompts.cast(day, voter, words);
+    return { status: 200, body: { ok: true } };
+  }
+
   async function route(req: IncomingMessage): Promise<{ status: number; body: unknown }> {
     const url = new URL(req.url ?? "/", "http://relayer");
     const ip = clientIp(req);
@@ -117,6 +148,10 @@ export function createRelayerServer(d: ServerDeps): Server {
       if (!reads.take(ip)) return { status: 429, body: { error: "slow down" } };
       if (path === "/v1/config") {
         return { status: 200, body: { chainId: d.chainId, contract: d.contract, relayer: d.walletClient.account!.address, rpcUrl: d.publicRpcUrl } };
+      }
+      if (path === "/v1/prompts") {
+        const day = dayOf(Math.floor(Date.now() / 1000)) + 1;
+        return { status: 200, body: { day, rows: d.prompts.top(day, 10) } };
       }
       if (path === "/v1/reports/hidden") return { status: 200, body: { pages: d.reports.hidden() } };
       let m = /^\/v1\/moves\/([0-9a-f-]{36})$/.exec(path);
@@ -165,6 +200,7 @@ export function createRelayerServer(d: ServerDeps): Server {
         return { status: 200, body: { id } };
       }
       if (path === "/v1/votes") return castVote(body);
+      if (path === "/v1/prompts") return votePrompt(body);
       const b = object(body);
       if (path === "/v1/link") {
         const started = d.links.start(address(b.sessionKey, "sessionKey"));

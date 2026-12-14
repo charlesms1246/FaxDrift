@@ -15,6 +15,7 @@ export const gameAbi = parseAbi([
   "function page(uint256 chainId, uint8 step) view returns (PageView)",
   "function printable(uint256 chainId) view returns (bool)",
   "function handlesOf(uint256 chainId) view returns (bytes32[])",
+  "function seedPrompt(uint256 poolId, uint256 day, uint64 words)",
   "function advance(uint256 roomId)",
   "function printChain(uint256 chainId)",
   "function finalize(uint256[] chainIds, bytes[] cleartexts, bytes[] proofs)",

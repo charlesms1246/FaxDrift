@@ -8,6 +8,8 @@ export interface Drawing {
   readings: Reading[];
 }
 export interface ChainReveal {
+  /** True when the contract wrote the prompt of a pool chain; its words were public, so relay never scores. */
+  house?: boolean;
   promptCard: number[];
   promptWords: number[];
   drawings: Drawing[];
@@ -23,7 +25,7 @@ export function scoreChain(chain: ChainReveal): Map<string, Points> {
     return p;
   };
   const onCard = (words: number[], card: number[]) => [...new Set(words)].filter((w) => card.includes(w));
-  const prompt = onCard(chain.promptWords, chain.promptCard);
+  const prompt = chain.house ? [] : onCard(chain.promptWords, chain.promptCard);
   let received = chain.promptWords;
   for (const drawing of chain.drawings) {
     // The received words had to sit, in order, in the mask's slots from the lowest up.

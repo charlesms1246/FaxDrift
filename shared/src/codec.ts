@@ -80,6 +80,14 @@ export const inviteTypes = {
   Invite: [{ name: "roomId", type: "uint256" }, { name: "player", type: "address" }],
 } as const;
 
+/** A vote for tomorrow's community prompt; `words` is packed like a word page. */
+export const promptTypes = {
+  PromptVote: [
+    { name: "voter", type: "address" }, { name: "sessionKey", type: "address" },
+    { name: "day", type: "uint32" }, { name: "words", type: "uint64" },
+  ],
+} as const;
+
 export const voteTypes = {
   Vote: [
     { name: "voter", type: "address" }, { name: "sessionKey", type: "address" },

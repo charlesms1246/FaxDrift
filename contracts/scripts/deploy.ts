@@ -95,6 +95,9 @@ async function main() {
 
   await (await game.createPool(POOL_LENGTH, hash)).wait(); // pool 0: free join
   await (await game.createModePool(POOL_LENGTH, hash, DAILY_TURNS, true)).wait(); // pool 1: daily roll
+  await (await game.createFanPool(hash, DAILY_TURNS)).wait(); // pool 2: odd one out
+  const curator = deployEnv().KEEPER_ADDRESS;
+  if (curator) await (await game.setCurator(curator)).wait();
   await (await game.setRoomFee(ROOM_FEE)).wait();
   for (const bot of botAddresses()) {
     await (await game.setBot(bot, true)).wait();
