@@ -5,7 +5,8 @@ import { AWARDS, type Award, type PrintedChain } from "../game/types.ts";
 import { DrawingView } from "../draw/DrawingView.tsx";
 import { hitStreak } from "../game/streak.ts";
 import { shareCard } from "../ui/share.ts";
-import { Oops, Sheet, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
+import { Tip } from "../ui/Tip.tsx";
+import { Locked, Oops, Sheet, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
 
 const AWARD_NAMES: Record<Award, string> = { drift: "Best drift", save: "Best save", prompt: "Best prompt" };
 
@@ -73,6 +74,7 @@ export function Roll({ id }: { id: string }) {
       <Sheet from={chain.house ? "the house" : who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
         <p className="received">{spell(chain, chain.promptWords)}</p>
         {votes(0, [AWARDS[2]!])}
+        {!chain.house && <Tip to={chain.starter} />}
       </Sheet>
       {chain.drawings.map((d) => (
         <div key={d.step}>
@@ -81,6 +83,7 @@ export function Roll({ id }: { id: string }) {
               : d.strokes ? <DrawingView strokes={d.strokes} label={`Drawing at step ${d.step}`} replayable />
               : <p>Blank page: the drawer missed the deadline.</p>}
             {votes(d.step, ["drift"])}
+            <Tip to={d.drawer} />
             {d.strokes && !reported.includes(d.step) && (
               <button className="ghost danger" onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
                 Report drawing
@@ -91,10 +94,12 @@ export function Roll({ id }: { id: string }) {
             <Sheet key={i} from={who(r.player, me)} to={i === 0 ? "next drawer" : "side branch"} page={`${d.step + 2}/${pages}`}>
               <p className="received">{spell(chain, r.words)}</p>
               {i === 0 && votes(d.step + 1, ["save"])}
+              <Tip to={r.player} />
             </Sheet>
           ))}
         </div>
       ))}
+      <Locked feature="tips" title="Tips">Send the author of a page some cUSDT; only the two of you see how much.</Locked>
       <section className="sheet">
         <h3>Points</h3>
         {points.size === 0 && <p>Nobody scored on this one. That is some drift.</p>}

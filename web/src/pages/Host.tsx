@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
+import { communitySecret, MAX_CODE, normalizeCode } from "../game/community.ts";
 import { encodeFilters, remember } from "../game/dictionaries.ts";
 import { Connect, Locked, Oops, useAction, useGame, useUnlocked, Wait } from "../ui/shared.tsx";
 
@@ -9,7 +10,7 @@ export const roomLink = (roomId: string, filters: string, secret: string) =>
 const newSecret = () =>
   "0x" + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-function Form({ preset }: { preset: string }) {
+function Form({ preset, code: given }: { preset: string; code: string }) {
   const trial = preset === "trial";
   const canTeam = useUnlocked("teamRelay");
   const [teams, setTeams] = useState(preset === "teams");
@@ -26,14 +27,19 @@ function Form({ preset }: { preset: string }) {
   const [staked, setStaked] = useState(false);
   const [stake, setStake] = useState("1");
   const canStake = useUnlocked("staked");
+  const canCommunity = useUnlocked("community");
+  const [code, setCode] = useState(given);
+  const community = canCommunity && code.trim() ? normalizeCode(code) : null;
+  const badCode = canCommunity && !!code.trim() && !community;
+  const closed = isPrivate || !!community;
 
   const create = (e: FormEvent) => {
     e.preventDefault();
     void run(async (progress) => {
       const filters: DictionaryFilters = { packs, level, custom: custom.split(",").map(sanitizeWord).filter(Boolean) };
       const { hash } = remember(filters);
-      const inviteSecret = isPrivate ? newSecret() : "";
-      const settings = { seats, drawSecs, readSecs, botsAllowed: bots && !isPrivate && !staked, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret };
+      const inviteSecret = community ? communitySecret(community) : isPrivate ? newSecret() : "";
+      const settings = { seats, drawSecs, readSecs, botsAllowed: bots && !closed && !staked, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret };
       const id = staked && !teams && game.live
         ? await game.live.createStakedRoom(settings, BigInt(Math.round(Number(stake) * 1_000_000)), progress)
         : await game.createRoom(settings, progress);
@@ -56,8 +62,18 @@ function Form({ preset }: { preset: string }) {
       <label>Seconds to read
         <input type="number" min={45} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
       </label>
-      <label className="check"><input type="checkbox" checked={bots && !isPrivate && !staked} disabled={isPrivate || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
-      <label className="check"><input type="checkbox" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
+      <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
+      <Locked feature="modelBots" title="Smarter bots">Model players that really look at your drawing.</Locked>
+      <Locked feature="drawingProof" title="Proven drawings">Reject malformed pages with a zero-knowledge proof.</Locked>
+      <label className="check"><input type="checkbox" checked={closed} disabled={!!community} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
+      <Locked feature="community" title="Community code" open={
+        <label>Community code (optional)
+          <input value={code} maxLength={MAX_CODE} onChange={(e) => setCode(e.target.value)} />
+          <small>{badCode ? "Use 6 or more letters, digits or hyphens." : "Anyone who knows the code can join its rooms and see their history."}</small>
+        </label>
+      }>
+        Host under a shared code.
+      </Locked>
       <fieldset>
         <legend>Word packs</legend>
         {PACKS.map((pack) => (
@@ -72,7 +88,7 @@ function Form({ preset }: { preset: string }) {
       <label>Your own words (comma separated; letters only, travels in the invite link)
         <textarea value={custom} maxLength={8000} onChange={(e) => setCustom(e.target.value)} />
       </label>
-      <button className="primary">Create room</button>
+      <button className="primary" disabled={badCode}>Create room</button>
       <Oops error={error} />
       <Locked feature="paidRooms" title="More than 5 rooms a day"
         open={<p>Five rooms per UTC day are free. After that your wallet pays the host fee in cUSDT before the room opens.</p>}>
@@ -96,4 +112,4 @@ function Form({ preset }: { preset: string }) {
   );
 }
 
-export const Host = ({ preset }: { preset: string }) => <Connect><Form key={preset} preset={preset} /></Connect>;
+export const Host = ({ preset, code }: { preset: string; code: string }) => <Connect><Form key={`${preset}:${code}`} preset={preset} code={code} /></Connect>;

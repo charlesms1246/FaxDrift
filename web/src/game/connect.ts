@@ -82,8 +82,8 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
   let sdk = sdkFor(createWalletClient({ chain: network.viem, transport: http(rpcUrl) }));
 
   const fhe: Fhe = {
-    async encrypt(values, user) {
-      const out = await sdk.encrypt({ values, contractAddress: contract, userAddress: user });
+    async encrypt(values, user, to = contract) {
+      const out = await sdk.encrypt({ values, contractAddress: to, userAddress: user });
       return { handles: [...out.encryptedValues] as Hex[], inputProof: out.inputProof };
     },
     async userDecrypt(handles, from = contract) {

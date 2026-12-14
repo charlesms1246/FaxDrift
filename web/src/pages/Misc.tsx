@@ -20,7 +20,15 @@ export function Events() {
       <Locked feature="teamRelay" title="Team relay" open={<a className="event" href="#/host?preset=teams"><h3>Team relay</h3><p>Two teams race the same hidden prompt.</p></a>}>
         Two teams, one prompt.
       </Locked>
+      <Locked feature="community" title="Community rooms" open={<a className="event" href="#/community"><h3>Community rooms</h3><p>Share a code; its rooms keep their history.</p></a>}>
+        Share a code; its rooms keep their history.
+      </Locked>
       <Locked feature="oddOneOut" title="Odd One Out">One drawing for everyone each round.</Locked>
+      <Locked feature="lossyFax" title="Lossy Fax">Drawings squeezed through a tiny learned code.</Locked>
+      <Locked feature="communityPrompts" title="Community prompts">Vote a prompt into tomorrow's roll.</Locked>
+      <Locked feature="seasonPrizes" title="Season prizes">Weekly cUSDT rewards for the top of the board.</Locked>
+      <Locked feature="badges" title="Badges">Marks for milestones and ranks.</Locked>
+      <Locked feature="notifications" title="Print alerts">A nudge when your roll prints.</Locked>
     </>
   );
 }

@@ -237,7 +237,7 @@ export class FakeGame implements Game {
     // Stand-in for the on-chain card: real words at the masked slots, random decoys elsewhere.
     const real = unpackCard(buildReal(chain.mask, chain.words));
     const card = randomCard().map((decoy, i) => (strokes && chain.words.length && (chain.mask >> i) & 1 ? real[i]! : decoy));
-    chain.drawings.push({ step: chain.step, drawer, card, strokes, readings: [] });
+    chain.drawings.push({ step: chain.step, drawer, card, mask: strokes && chain.words.length ? chain.mask : undefined, strokes, readings: [] });
     chain.step++;
   }
 

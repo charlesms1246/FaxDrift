@@ -1,10 +1,11 @@
-import { encodeAbiParameters, getAddress, isAddress, keccak256, parseEventLogs, type Hex } from "viem";
+import { encodeAbiParameters, getAddress, isAddress, parseEventLogs, type Hex } from "viem";
 import { delegateTypes } from "../../../shared/src/codec.ts";
 import { gameAbi, stakedAbi, tokenAbi, usdtAbi } from "./abi.ts";
 import type { ChainDeps, Wallet } from "./chain.ts";
+import { inviteAddress, inviteSignature } from "./invite.ts";
 import { revokeKey } from "./revoke.ts";
 import type {
-  Address, Board, LinkRequest, Live, PlayerStats, Progress, RoomSettings, RoomStatus, StakedTable, Standing,
+  Address, Board, CommunityRoom, LinkRequest, Live, PlayerStats, Progress, RoomSettings, RoomStatus, StakedTable, Standing,
 } from "./types.ts";
 
 const ZERO32 = `0x${"0".repeat(64)}` as const;
@@ -12,13 +13,16 @@ const LINK_SECS = 30 * 86400;
 const OPERATOR_SECS = 3600;
 const FAUCET_AMOUNT = 100_000_000n; // 100 test cUSDT
 const LINK_WAIT_MS = 4 * 60_000;
+/** How far back a community history looks, and how many rooms it reads at once. */
+export const HISTORY_ROOMS = 500;
+const HISTORY_BATCH = 25;
 
 export function roomData(settings: RoomSettings): Hex {
   return encodeAbiParameters(
-    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "bytes32" }, { type: "bool" }],
+    [{ type: "uint8" }, { type: "uint32" }, { type: "uint32" }, { type: "bytes32" }, { type: "address" }, { type: "bool" }],
     [
       settings.seats, settings.drawSecs, settings.readSecs, settings.dictHash,
-      settings.inviteSecret ? keccak256(settings.inviteSecret as Hex) : ZERO32, settings.botsAllowed,
+      inviteAddress(settings.inviteSecret), settings.botsAllowed,
     ],
   );
 }
@@ -111,12 +115,12 @@ export class LiveChain implements Live {
     const n = BigInt(roomId);
     const me = this.wallet().address;
     const [table, entry, seated, owed] = await Promise.all([
-      this.escrow<[number, number, number, number, number, bigint, Hex]>("tables", [n]),
-      this.escrow<[Hex, Hex]>("entries", [n, me]),
+      this.escrow<[number, number, number, number, number, bigint]>("tables", [n]),
+      this.escrow<Hex>("pendingStake", [n, me]),
       this.escrow<boolean>("seated", [n, me]),
       this.escrow<bigint>("owed", [n, me]),
     ]);
-    return { open: table[0] === 1, createdAt: table[3], stake: table[5], seated, pending: entry[0] !== ZERO32, owed };
+    return { open: table[0] === 1, createdAt: table[3], stake: table[5], seated, pending: entry !== ZERO32, owed };
   }
 
   async stake(roomId: string, inviteSecret: string, progress: Progress) {
@@ -126,11 +130,12 @@ export class LiveChain implements Live {
     if (!(await this.stakedTable(roomId)).pending) {
       await this.allow(staking, progress);
       progress("Staking");
-      await wallet.write(staking, stakedAbi, "enter", [n, inviteSecret || ZERO32]);
+      const sig = await inviteSignature(inviteSecret, this.domain(), n, wallet.address);
+      await wallet.write(staking, stakedAbi, "enter", [n, sig]);
     }
     progress("Proving the stake moved");
     await this.resolve(
-      async () => (await this.escrow<[Hex, Hex]>("entries", [n, wallet.address]))[0],
+      () => this.escrow<Hex>("pendingStake", [n, wallet.address]),
       (out) => wallet.write(staking, stakedAbi, "confirm", [n, wallet.address, out.encoded, out.proof]),
     );
     const after = await this.stakedTable(roomId);
@@ -174,12 +179,58 @@ export class LiveChain implements Live {
     await wallet.write(token, tokenAbi, "wrap", [wallet.address, FAUCET_AMOUNT]);
   }
 
-  async rewardOwed() {
-    return (await this.deps.read("rewardOwed", [this.wallet().address])) as bigint;
+  async rewardEarned() {
+    return (await this.deps.read("rewardEarned", [this.wallet().address])) as bigint;
+  }
+  async rewardPaid(progress: Progress) {
+    const handle = (await this.deps.read("rewardPaid", [this.wallet().address])) as Hex;
+    if (handle === ZERO32) return 0n;
+    progress("Decrypting what has reached you");
+    const [value] = await this.deps.fhe.userDecrypt([handle]);
+    return value!;
   }
   async claimReward(progress: Progress) {
     progress("Confirm in your wallet");
     await this.wallet().write(this.deps.contract, gameAbi, "claimReward", [this.wallet().address]);
+  }
+
+  async tip(to: Address, units: bigint, progress: Progress) {
+    const wallet = this.wallet();
+    if (/^0x0{40}$/.test(to) || to.toLowerCase() === wallet.address.toLowerCase()) throw new Error("Pick someone else to tip");
+    if (units <= 0n) throw new Error("Enter an amount");
+    const token = await this.token();
+    const held = (await this.deps.readAt(token, tokenAbi, "confidentialBalanceOf", [wallet.address])) as Hex;
+    if (held === ZERO32) throw new Error("Get test cUSDT under Account first");
+    progress("Encrypting the amount");
+    const sealed = await this.deps.fhe.encrypt([{ type: "euint64", value: units }], wallet.address, token);
+    progress("Confirm in your wallet");
+    const logs = await wallet.write(token, tokenAbi, "confidentialTransfer", [to, sealed.handles[0], sealed.inputProof]);
+    // A transfer beyond the balance succeeds on-chain and moves nothing, so read what actually moved.
+    const sent = parseEventLogs({ abi: tokenAbi, eventName: "ConfidentialTransfer", logs }).find(
+      (l) => l.address.toLowerCase() === token.toLowerCase() && l.args.to.toLowerCase() === to.toLowerCase(),
+    );
+    if (!sent) throw new Error("The transfer was not found on-chain");
+    progress("Checking what arrived");
+    const [moved] = await this.deps.fhe.userDecrypt([sent.args.amount], token);
+    if (!moved) throw new Error("No tokens moved: your balance is too low");
+  }
+
+  async communityRooms(secret: string): Promise<CommunityRoom[]> {
+    const wanted = inviteAddress(secret);
+    const count = Number(await this.deps.read("roomCount"));
+    const found: CommunityRoom[] = [];
+    for (let top = count; top > 0 && top > count - HISTORY_ROOMS; top -= HISTORY_BATCH) {
+      const ids = Array.from({ length: Math.min(HISTORY_BATCH, top) }, (_, i) => top - i).filter((n) => n > count - HISTORY_ROOMS);
+      const rooms = await Promise.all(ids.map(async (n) => ({
+        n, view: (await this.deps.read("room", [BigInt(n)])) as { creator: string; seats: number; joined: number; round: number; inviteKey: Address },
+      })));
+      for (const { n, view } of rooms) {
+        if (view.inviteKey.toLowerCase() !== wanted.toLowerCase()) continue;
+        const [, steps] = (await this.deps.read("roomShape", [BigInt(n)])) as [boolean, number];
+        found.push({ id: String(n), creator: view.creator, seats: view.seats, joined: view.joined, finished: view.joined === view.seats && view.round >= steps });
+      }
+    }
+    return found;
   }
 
   async leaderboard(season: "current" | "all"): Promise<Board> {

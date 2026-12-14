@@ -8,6 +8,7 @@ import { open, seal } from "../../../shared/src/seal.ts";
 import { scoreChain, type Points } from "../../../shared/src/score.ts";
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../../shared/src/strokes.ts";
 import { gameAbi } from "./abi.ts";
+import { inviteSignature } from "./invite.ts";
 import { retireKey, revokeKey } from "./revoke.ts";
 import { LiveChain, roomData } from "./live.ts";
 import type { RelayerApi } from "./relayer.ts";
@@ -30,7 +31,7 @@ export type FheInput =
 
 export interface Fhe {
   /** `user` is whoever will send the transaction: the input proof is bound to it. */
-  encrypt(values: FheInput[], user: Address): Promise<{ handles: Hex[]; inputProof: Hex }>;
+  encrypt(values: FheInput[], user: Address, contract?: Address): Promise<{ handles: Hex[]; inputProof: Hex }>;
   userDecrypt(handles: Hex[], contract?: Address): Promise<bigint[]>;
   publicDecrypt(handles: Hex[]): Promise<{ values: bigint[]; encoded: Hex; proof: Hex }>;
 }
@@ -151,7 +152,7 @@ export class ChainGame implements Game {
   }
 
   async joinRoom(roomId: string, inviteSecret: string, progress: Progress) {
-    const data = encodeAbiParameters([{ type: "bytes32" }], [(inviteSecret || ZERO32) as Hex]);
+    const data = await inviteSignature(inviteSecret, this.domain(), id(roomId), this.need().address);
     await this.send(MoveKind.JoinRoom, id(roomId), 0, progress, { data });
   }
 
@@ -540,7 +541,7 @@ export class ChainGame implements Game {
       const readings = [...(next ? [next] : []), ...side]
         .filter((p) => p.submitted && p.words !== ZERO32)
         .map((p) => ({ player: p.author as string, words: unpackWords(clear(p.words)) }));
-      drawings.push({ step, drawer: page.author, card: cardOf(page.card), strokes, readings });
+      drawings.push({ step, drawer: page.author, card: cardOf(page.card), mask: masks.get(step), strokes, readings });
     }
     const chain: PrintedChain = {
       id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "", house: same(first.author, this.deps.contract),

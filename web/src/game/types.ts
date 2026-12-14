@@ -47,6 +47,8 @@ export interface PrintedDrawing {
   step: number;
   drawer: string;
   card: number[];
+  /** Slot mask the received words had to go in; absent if none was dealt or revealed. */
+  mask?: number;
   strokes: Stroke[] | null;
   readings: PrintedReading[];
 }
@@ -81,6 +83,7 @@ export interface StakedTable {
 export interface Standing { player: string; relay: number; rarity: number; total: number; turns: number }
 export interface Board { season: number | "all"; current: number; rows: Standing[] }
 export interface PlayerStats { allTime: Standing; season: Standing; streak: number }
+export interface CommunityRoom { id: string; creator: string; seats: number; joined: number; finished: boolean }
 export interface LinkRequest { id: string; sessionKey: Address; expiry: number }
 
 /** Features that need the chain and the relayer; absent on the practice line. */
@@ -97,8 +100,16 @@ export interface Live {
 
   balance(progress: Progress): Promise<bigint>;
   faucet(progress: Progress): Promise<void>;
-  rewardOwed(): Promise<bigint>;
+  /** Everything earned so far, in token units; public. */
+  rewardEarned(): Promise<bigint>;
+  /** What has actually reached the player; only they can read it. */
+  rewardPaid(progress: Progress): Promise<bigint>;
   claimReward(progress: Progress): Promise<void>;
+
+  /** Sends tokens from the player's own wallet; only the two parties can read the amount. */
+  tip(to: Address, units: bigint, progress: Progress): Promise<void>;
+  /** Rooms hosted under a community code among the most recent ones, newest first. */
+  communityRooms(secret: string): Promise<CommunityRoom[]>;
 
   leaderboard(season: "current" | "all"): Promise<Board>;
   playerStats(player: Address): Promise<PlayerStats>;

@@ -5,7 +5,8 @@ import { Connect, Locked, money, Oops, useAction, useGame, useLoad, Wait, who } 
 function Wallet({ live }: { live: Live }) {
   const { stage, error, run } = useAction();
   const [balance, setBalance] = useState<bigint | null>(null);
-  const owed = useLoad(() => live.rewardOwed(), [], 15_000);
+  const [paid, setPaid] = useState<bigint | null>(null);
+  const earned = useLoad(() => live.rewardEarned(), [], 15_000);
   if (stage) return <Wait stage={stage} />;
   return (
     <section className="sheet panel">
@@ -13,7 +14,15 @@ function Wallet({ live }: { live: Live }) {
       <p>{balance === null ? "Hidden. Only you can decrypt it." : money(balance)}</p>
       <button onClick={() => run(async (p) => setBalance(await live.balance(p)))}>Show my balance</button>
       <button onClick={() => run(async (p) => { await live.faucet(p); setBalance(await live.balance(p)); })}>Get test cUSDT (you pay gas)</button>
-      {!!owed.data && <button className="primary" onClick={() => run(async (p) => { await live.claimReward(p); owed.reload(); })}>Claim {money(owed.data)} in rewards</button>}
+      <h3>Rewards</h3>
+      <p>Earned {money(earned.data ?? 0n)}{paid !== null && ` · reached you ${money(paid)}`}</p>
+      <p><small>Payouts are sent automatically, within daily limits. What is not paid today stays owed.</small></p>
+      {!!earned.data && (
+        <>
+          <button onClick={() => run(async (p) => setPaid(await live.rewardPaid(p)))}>Show what reached me</button>
+          <button onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Claim now (you pay gas)</button>
+        </>
+      )}
       <Oops error={error} />
     </section>
   );
@@ -89,7 +98,8 @@ function Mine() {
       </section>
       {live && <Wallet live={live} />}
       <Locked feature="linking" title="Link a device" open={live && <Devices live={live} />}>Let another device play as you.</Locked>
-      <Locked feature="ports" title="Discord and Notion">Play from a Discord Activity or a Notion page.</Locked>
+      <Locked feature="discord" title="Discord">Play from a Discord Activity.</Locked>
+      <Locked feature="notion" title="Notion">Play from a Notion page.</Locked>
     </>
   );
 }

@@ -8,12 +8,22 @@ export const FEATURES = {
   paidRooms: true,
   linking: true,
   teamRelay: true,
+  tips: true,
+  community: true,
   oddOneOut: false,
-  ports: false,
+  lossyFax: false,
+  communityPrompts: false,
+  badges: false,
+  seasonPrizes: false,
+  notifications: false,
+  modelBots: false,
+  drawingProof: false,
+  discord: false,
+  notion: false,
 } as const;
 
 /** Features that move tokens or need the relayer's index; locked on the practice line. */
-export const LIVE_ONLY: ReadonlySet<string> = new Set(["daily", "leaderboard", "staked", "paidRooms", "linking", "teamRelay"]);
+export const LIVE_ONLY: ReadonlySet<string> = new Set(["daily", "leaderboard", "staked", "paidRooms", "linking", "teamRelay", "tips", "community"]);
 export type Feature = keyof typeof FEATURES;
 
 export const DISCLAIMER = "This project is not audited, endorsed or operated by Zama. Use at your own risk.";
