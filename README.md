@@ -104,6 +104,7 @@ From one 4-seat room on Sepolia (one scripted player, three bots):
 - The relayer can delay or censor moves. It cannot read or forge them.
 - Rarity needs several readers of one drawing, so it is earned in free join, not in rooms.
 - Free join needs a different player at each step and offers only the oldest open chains.
+- In a daily pool, after about 32 chains are completed in one day, newer open chains are no longer offered until the day ends.
 - Staked rooms cannot stop players colluding, or one person taking several seats.
 - The daily reward budget is first come, first served: many accounts can use up a day of it.
 - Only the drawer's card is enforced. A drawer can still draw something unrelated.
