@@ -210,7 +210,7 @@ export class BotRunner {
     if (step === 0) {
       const own = await game.page(chainId, 0);
       const [card] = await bot.fhe.decrypt([own.card]);
-      const words = packWords(pick(unpackCard(card!), 2));
+      const words = packWords(pick(unpackCard(card!), 1));
       const input = await bot.fhe.encrypt([owner, { type: "euint64", value: words }], relayer);
       return this.send(bot, MoveKind.SubmitWords, chainId, step, input);
     }
@@ -246,7 +246,8 @@ export class BotRunner {
       const [card] = await bot.fhe.decrypt([prev.card]);
       const ids = unpackCard(card!);
       words = await this.look(bot, chain, ids, lossy ? () => this.rebuilt(bot, chainId, step - 1) : () => this.opened(bot, prev));
-      if (!words.length) words = pick(ids, 1 + Math.floor(Math.random() * 3));
+      if (!words.length) words = pick(ids, 1);
+      words = words.slice(0, 1);
     }
     const input = await bot.fhe.encrypt([owner, { type: "euint64", value: packWords(words) }], relayer);
     return this.send(bot, MoveKind.SubmitWords, chainId, step, input);

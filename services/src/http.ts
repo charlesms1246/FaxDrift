@@ -5,6 +5,7 @@ import { Award, eip712Domain, modelBotsTypes, packWords, promptTypes, voteTypes 
 import { buildDictionary } from "../../shared/src/dictionary.ts";
 import type { PromptVotes } from "./prompts.ts";
 import type { ModelRooms } from "./model-rooms.ts";
+import type { Reveals } from "./reveals.ts";
 import { moveAbi } from "./abi.ts";
 import { BadRequest, address, bytes, move, object, uint } from "./parse.ts";
 import type { Relayer } from "./relayer.ts";
@@ -24,6 +25,8 @@ export interface ServerDeps {
   modelRooms: ModelRooms;
   /** True when a hosted model is configured. */
   modelAvailable: boolean;
+  /** Cached public decryptions; absent without a keeper. */
+  reveals?: Reveals;
   stats: Stats;
   budget: Budget;
   publicClient: PublicClient;
@@ -56,15 +59,15 @@ const WORD_COUNT = buildDictionary().words.length;
 const isWord = (i: number) => i >= 0 && i < WORD_COUNT;
 
 export function createRelayerServer(d: ServerDeps): Server {
-  const reads = new RateLimit(120, 10);
+  const reads = new RateLimit(400, 40);
   // Per-address limits fall to anyone with many addresses, so there are ceilings across all clients too.
   const allWrites = new RateLimit(60, 5);
-  const allSponsored = new RateLimit(20, 1 / 30);
+  const allSponsored = new RateLimit(40, 1 / 10);
   const movesByPlayer = new DailyCap(200);
-  const movesByNetwork = new DailyCap(600);
-  const sponsoredByNetwork = new DailyCap(20);
-  const writes = new RateLimit(20, 1);
-  const sponsored = new RateLimit(4, 1 / 60);
+  const movesByNetwork = new DailyCap(2000);
+  const sponsoredByNetwork = new DailyCap(60);
+  const writes = new RateLimit(60, 5);
+  const sponsored = new RateLimit(16, 1 / 10);
   // Codes are six digits, so guessing has to stay slow.
 
   const clientIp = (req: IncomingMessage) => {
@@ -216,6 +219,15 @@ export function createRelayerServer(d: ServerDeps): Server {
         if (!movesByNetwork.take(ip) || !movesByPlayer.take(signed.player)) return { status: 429, body: { error: "daily move limit reached" } };
         const id = await d.relayer.enqueue(signed);
         return { status: 200, body: { id } };
+      }
+      if (path === "/v1/reveals") {
+        const handles = object(body).handles;
+        if (!Array.isArray(handles) || !handles.length || handles.length > 64 || !handles.every((h) => typeof h === "string" && /^0x[0-9a-f]{64}$/.test(h))) {
+          throw new BadRequest("invalid handles");
+        }
+        if (!d.reveals) return { status: 503, body: { error: "reveals are not available" } };
+        const reveal = await d.reveals.get(handles as Hex[]).catch(() => null);
+        return reveal ? { status: 200, body: reveal } : { status: 404, body: { error: "not revealed yet" } };
       }
       if (path === "/v1/votes") return castVote(body);
       if (path === "/v1/prompts") return votePrompt(body);

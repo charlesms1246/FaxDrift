@@ -137,7 +137,7 @@ test("bots write from their prompt card, then draw exactly what they received", 
   assert.equal(s.sent.length, 3);
   for (const values of s.encrypted) {
     const words = unpackWords(values[1]!.value as bigint);
-    assert.equal(words.length, 2);
+    assert.equal(words.length, 1);
     assert.ok(words.every((id) => unpackCard(card).includes(id)));
   }
 

@@ -13,6 +13,7 @@ import { every } from "./loop.ts";
 import { paymentLogs, Payments, stakedAbi, type Table } from "./payments.ts";
 import { Budget, DailyCap } from "./limits.ts";
 import { Relayer } from "./relayer.ts";
+import { Reveals } from "./reveals.ts";
 import { Indexer, Stats } from "./stats.ts";
 import { BlobStore, Reports } from "./store.ts";
 import { Votes } from "./votes.ts";
@@ -57,6 +58,8 @@ const game = gameReader(publicClient, contract);
 const fheFor = (client: WalletClient) => createFhe({ publicClient, walletClient: client, contract, rpcUrl, local });
 const tickMs = Number(env("TICK_MS", "5000"));
 
+let reveals: Reveals | undefined;
+
 // The keeper and the bots are optional so the relayer can also run on its own.
 if (process.env.KEEPER_PRIVATE_KEY) {
   const keeperAccount = privateKeyToAccount(envKey("KEEPER_PRIVATE_KEY"), { nonceManager });
@@ -71,9 +74,11 @@ if (process.env.KEEPER_PRIVATE_KEY) {
       keeperBudget.record(receipt.gasUsed * receipt.effectiveGasPrice);
       if (receipt.status !== "success") throw new Error(`${label} reverted`);
   };
+  const cache = new Reveals(join(dataDir, "reveals"), (handles) => keeperFhe.publicDecrypt(handles));
+  reveals = cache;
   const keeper = new Keeper({
     game,
-    publicDecrypt: (handles) => keeperFhe.publicDecrypt(handles),
+    publicDecrypt: (handles) => cache.get(handles),
     write: (functionName, args) => send({ address: contract, abi: gameAbi, functionName, args, account: keeperAccount }, functionName),
   });
   every(tickMs, "keeper", () => keeper.tick());
@@ -142,7 +147,7 @@ if (process.env.DEPLOY_BLOCK !== undefined) {
 
 const port = Number(env("PORT", "8787"));
 createRelayerServer({
-  relayer, blobs, reports, votes, prompts, modelRooms, modelAvailable: Boolean(modelKey && botKeys.length), stats, budget, publicClient, walletClient, contract, chainId,
+  relayer, reveals, blobs, reports, votes, prompts, modelRooms, modelAvailable: Boolean(modelKey && botKeys.length), stats, budget, publicClient, walletClient, contract, chainId,
   publicRpcUrl: env("PUBLIC_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com"),
   allowedOrigins: env("ALLOWED_ORIGINS", "http://localhost:5173").split(","),
   trustProxy: env("TRUST_PROXY", "0") === "1",

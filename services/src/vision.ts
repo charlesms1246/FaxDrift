@@ -83,7 +83,7 @@ export function openRouterGuesser(apiKey: string, model: string, fetcher: typeof
         messages: [{
           role: "user",
           content: [
-            { type: "text", text: `This is a quick line drawing from a guessing game. Which of these words does it show? ${card.join(", ")}. Reply with one to three of these words only, comma separated.` },
+            { type: "text", text: `This is a quick line drawing from a guessing game. Which of these words does it show? ${card.join(", ")}. Reply with exactly one of these words and nothing else.` },
             { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(picture).toString("base64")}` } },
           ],
         }],

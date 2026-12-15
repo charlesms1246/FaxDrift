@@ -123,7 +123,7 @@ for (let step = 0; step < 4; step++) {
   const chainIdOfTurn = chains[(seat - step + 4) % 4]!;
   if (step === 0) {
     const [card] = await fhe.decrypt([(await game.page(chainIdOfTurn, 0)).card]);
-    const picks = unpackCard(card!).slice(0, 2);
+    const picks = unpackCard(card!).slice(0, 1);
     console.log("person writes:", picks.map((i) => words[i]).join(", "));
     await play(MoveKind.SubmitWords, chainIdOfTurn, 0, await fhe.encrypt([owner, { type: "euint64", value: packWords(picks) }], config.relayer));
   } else if (step % 2 === 1) {
@@ -156,7 +156,7 @@ for (let step = 0; step < 4; step++) {
       const strokes = decodeStrokes(await open(aes!, Buffer.from(sealed.slice(2), "hex")));
       console.log("person sees", strokes.length, "strokes; card:", unpackCard(card).map((i) => words[i]).join(", "));
     }
-    await play(MoveKind.SubmitWords, chainIdOfTurn, step, await fhe.encrypt([owner, { type: "euint64", value: packWords(unpackCard(card).slice(0, 3)) }], config.relayer));
+    await play(MoveKind.SubmitWords, chainIdOfTurn, step, await fhe.encrypt([owner, { type: "euint64", value: packWords(unpackCard(card).slice(0, 1)) }], config.relayer));
   }
 }
 await until("all chains settled", async () => (await Promise.all(chains.map((c) => game.chain(c)))).every((c) => c.settled), 180_000);
