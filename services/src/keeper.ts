@@ -58,26 +58,33 @@ export class Keeper {
     }
   }
 
+  /** A full table finishes many chains at once, so they are printed and decrypted together. */
   private async settleChains() {
-    const { game, write, publicDecrypt, batch = 4 } = this.deps;
+    const { game, write, publicDecrypt, batch = 12 } = this.deps;
     const count = await game.chainCount();
     const ready: { id: bigint; cleartexts: Hex; proof: Hex }[] = [];
-    for (let id = 1n; id <= count && ready.length < batch; id++) {
+    const work: Promise<void>[] = [];
+    let decrypting = 0;
+    for (let id = 1n; id <= count && decrypting < batch; id++) {
       if (this.doneChains.has(id)) continue;
       await this.attempt(`chain ${id}`, async () => {
         const chain = await game.chain(id);
         if (chain.settled) { this.doneChains.add(id); return; }
         if (!chain.printed) {
-          if (await game.printable(id)) await write("printChain", [id]);
+          if (await game.printable(id)) work.push(this.attempt(`print ${id}`, () => write("printChain", [id])));
           return;
         }
-        const handles = [...(await game.handlesOf(id))];
-        // A chain where every page was missed has nothing to decrypt.
-        const revealed = handles.length ? await publicDecrypt(handles) : { cleartexts: "0x" as Hex, proof: "0x" as Hex };
-        ready.push({ id, ...revealed });
+        decrypting++;
+        work.push(this.attempt(`decrypt ${id}`, async () => {
+          const handles = [...(await game.handlesOf(id))];
+          // A chain where every page was missed has nothing to decrypt.
+          const revealed = handles.length ? await publicDecrypt(handles) : { cleartexts: "0x" as Hex, proof: "0x" as Hex };
+          ready.push({ id, ...revealed });
+        }));
       });
     }
-    await this.finalize(ready);
+    await Promise.all(work);
+    await this.finalize(ready.sort((a, b) => (a.id < b.id ? -1 : 1)));
   }
 
   /** One transaction if it fits; otherwise split, so a single bad chain cannot hold back the rest. */

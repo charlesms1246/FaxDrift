@@ -18,6 +18,16 @@ import { env, envAddress } from "../src/env.ts";
 import { createFhe } from "../src/fhe.ts";
 
 const POOL = 0n;
+async function retried<T>(work: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await work();
+    } catch (e) {
+      if (i === 4) throw e;
+      await new Promise((r) => setTimeout(r, 6000));
+    }
+  }
+}
 const turnEvents = parseAbi(["event TurnTaken(uint256 indexed chainId, uint8 step, address indexed player, uint64 expiry)"]);
 const api = env("API_URL");
 const rpcUrl = env("RPC_URL");
@@ -97,7 +107,7 @@ for (let i = 0; i < 60 && !(await goal()); i++) {
     } else if (!finishing.length && turn.step > 0 && turn.step % 2 === 0) {
       await p.play(MoveKind.SkipTurn, turn.chainId, turn.step);
     } else if (turn.step % 2 === 1) {
-      const [w, mask] = await p.fhe.decrypt([prev!.words, page.slotMask]);
+      const [w, mask] = await retried(() => p.fhe.decrypt([prev!.words, page.slotMask]));
       const words = unpackWords(w!);
       // A scribble makes a poor card to guess, so leave such a prompt to a person.
       if (!finishing.length && !words.every(hasDoodle)) {
@@ -108,7 +118,7 @@ for (let i = 0; i < 60 && !(await goal()); i++) {
       const input = await p.fhe.encrypt([owner, { type: "euint128", value: key }, { type: "euint128", value: buildReal(Number(mask), words) }], relayer);
       await p.play(MoveKind.SubmitDrawing, turn.chainId, turn.step, { ...input, sealedDrawing: `0x${Buffer.from(sealed).toString("hex")}` });
     } else {
-      const [card] = await p.fhe.decrypt([turn.step ? prev!.card : page.card]);
+      const [card] = await retried(() => p.fhe.decrypt([turn.step ? prev!.card : page.card]));
       const ids = unpackCard(card!);
       const word = ids.find(hasDoodle) ?? ids[0]!;
       await p.play(MoveKind.SubmitWords, turn.chainId, turn.step, await p.fhe.encrypt([owner, { type: "euint64", value: packWords([word]) }], relayer));
