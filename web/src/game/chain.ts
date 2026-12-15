@@ -8,6 +8,7 @@ import { open, seal } from "../../../shared/src/seal.ts";
 import { scoreChain, type Points } from "../../../shared/src/score.ts";
 import { decodeStrokes, encodeStrokes, type Stroke } from "../../../shared/src/strokes.ts";
 import { gameAbi } from "./abi.ts";
+import { isEntitlement } from "./errors.ts";
 import { inviteSignature } from "./invite.ts";
 import { retireKey, revokeKey } from "./revoke.ts";
 import { LiveChain, roomData } from "./live.ts";
@@ -17,6 +18,9 @@ import type {
   Address, Award, Check, Cover, Game, PrintedChain, PrintedDrawing, Progress, Room, RoomSettings, Session, Tally, Turn,
 } from "./types.ts";
 
+/** How long a fresh grant may take to be honoured, and how often it is tried again. */
+const ENTITLE_WAIT_MS = 40_000;
+const ENTITLE_RETRY_MS = 3000;
 const ZERO32 = `0x${"0".repeat(64)}` as const;
 const SESSION_SECS = 30 * 86400;
 const RENEW_SECS = 86400;
@@ -658,7 +662,16 @@ export class ChainGame implements Game {
   /** Private decryption; unset handles read as zero. */
   private async decrypt(handles: Hex[]): Promise<bigint[]> {
     const set = handles.filter((h) => h !== ZERO32);
-    const values = set.length ? await this.deps.fhe.userDecrypt(set) : [];
+    // A fresh ACL grant takes a few blocks to reach the decryption network, so the first try can be refused.
+    const started = Date.now();
+    let values: bigint[] = [];
+    while (set.length) {
+      try { values = await this.deps.fhe.userDecrypt(set); break; }
+      catch (e) {
+        if (!isEntitlement(e) || Date.now() - started > ENTITLE_WAIT_MS) throw e;
+        await new Promise((done) => setTimeout(done, ENTITLE_RETRY_MS));
+      }
+    }
     return handles.map((h) => (h === ZERO32 ? 0n : values[set.indexOf(h)]!));
   }
 

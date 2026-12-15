@@ -28,7 +28,7 @@ function Ballot() {
   const off = !me || !data || !!action.stage;
 
   return (
-    <section className="sheet col">
+    <section className="tile col">
       <h3>Tomorrow's prompt</h3>
       <p>The top vote opens tomorrow's Daily Roll. One vote each; a new one replaces it.</p>
       {data?.rows.map((row) => (

@@ -32,14 +32,13 @@ export function Gallery() {
   if (!rolls) return state.error ? <Oops error={state.error} /> : <Wait stage="Unrolling the prints" />;
   return (
     <>
-      <h1>Printed rolls</h1>
-      {!rolls.length && <p>No roll has printed yet. A chain prints when its last page is in.</p>}
+      <h1>Finished chains</h1>
+      {!rolls.length && <p>Nothing has printed yet. A chain prints when its last page is in.</p>}
       <ul className="rolls">
         {rolls.map((roll) => (
           <li key={roll.id}>
             <a href={`#/roll/${roll.id}`}>
               <Thumb roll={roll} />
-              <strong>Roll {roll.id}</strong>
               <mark>{spell(roll, roll.prompt)}</mark>
               <span>ended as {spell(roll, roll.ending)}</span>
             </a>
@@ -80,21 +79,20 @@ export function Roll({ id }: { id: string }) {
   return (
     <>
       <div className="roll-head">
-      <h1>Roll {id}</h1>
-      <span className="rubber slam">printed</span>
-      <p><strong>Streak:</strong> {hitStreak(chain)} consecutive readings hit the prompt, counted from the start.</p>
+      <h1>Printed chain</h1>
+      <p className="stats"><b>{hitStreak(chain)}</b> in a row stayed on target</p>
       <p><Btn tone="steel" small onClick={() => run(() => shareCard(chain, spell(chain, chain.promptWords), spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])))}>Save share card</Btn></p>
-      <p><Btn tone="steel" small href={`#/verify/${id}`}>Verify this roll</Btn></p>{!me && <p><small>Connect under Account to vote.</small></p>}
+      {!me && <p className="note">Connect to vote.</p>}
       </div>
       <div className="roll">
-      <Sheet from={chain.byGame ? "the house" : who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
+      <Sheet from={chain.byGame ? "the house" : who(chain.starter, me)} page={`1/${pages}`}>
         <p className="received">{spell(chain, chain.promptWords)}</p>
         {votes(0, [AWARDS[2]!])}
         {!chain.byGame && <Tip to={chain.starter} />}
       </Sheet>
       {chain.drawings.map((d) => (
         <div className="link" key={d.step}>
-          <Sheet from={who(d.drawer, me)} to="reader" page={`${d.step + 1}/${pages}`}>
+          <Sheet from={who(d.drawer, me)} page={`${d.step + 1}/${pages}`}>
             {hidden.has(`${id}:${d.step}`) || reported.includes(d.step) ? <p>This page was reported and is hidden.</p>
               : d.code ? <LossyView code={d.code} label={`Blurred drawing at step ${d.step}`} />
               : d.strokes ? <DrawingView strokes={d.strokes} label={`Drawing at step ${d.step}`} replayable autoplay />
@@ -108,7 +106,7 @@ export function Roll({ id }: { id: string }) {
             )}
           </Sheet>
           {d.readings.map((r, i) => (
-            <Sheet key={i} from={who(r.player, me)} to={i === 0 ? "next drawer" : "side branch"} page={`${d.step + 2}/${pages}`}>
+            <Sheet key={i} from={who(r.player, me)} page={`${d.step + 2}/${pages}`}>
               <p className="received">{spell(chain, r.words)}</p>
               {i === 0 && votes(d.step + 1, ["save"])}
               <Tip to={r.player} />
@@ -117,14 +115,14 @@ export function Roll({ id }: { id: string }) {
         </div>
       ))}
       </div>
-      <Locked feature="tips" title="Tips">Send the author of a page some cUSDT; only the two of you see how much.</Locked>
-      <section className="sheet points">
-        <h3>Points</h3>
+      <section className="tile points">
+        <h2>Points</h2>
         {points.size === 0 && <p>Nobody scored on this one. That is some drift.</p>}
         <table><tbody>
-          {[...points].map(([player, p]) => <tr key={player}><th>{who(player, me)}</th><td>relay {p.relay}</td><td>rarity {p.rarity}</td></tr>)}
+          {[...points].map(([player, p]) => <tr key={player}><th>{who(player, me)}</th><td>{p.relay + p.rarity}</td></tr>)}
         </tbody></table>
       </section>
+      <a className="soft-link" href={`#/verify/${id}`}>Check this chain</a>
       <Oops error={actionError} />
     </>
   );
@@ -135,10 +133,9 @@ export function Verify({ id }: { id: string }) {
   const { data, error } = useLoad(() => game.verify(id), [id]);
   if (!data) return error ? <Oops error={error} /> : <Wait stage="Checking signatures and hashes" />;
   return (
-    <section className="sheet verify">
-      <h1>Verify roll {id}</h1>
-      <p>No wallet needed.</p>
-      <p><strong>Cannot be recomputed here:</strong> the random draws themselves (prompt cards, slot positions, decoy words). They come from FHE.rand on-chain and are trusted to the KMS threshold, not a VRF. The checks below test that the revealed values are signed and consistent with the card rules.</p>
+    <section className="tile verify">
+      <h1>Check this chain</h1>
+      <p>No wallet needed. The random card draws cannot be recomputed here; the checks below test that what was revealed is signed and consistent.</p>
       <ul className="checks">
         {data.map((c, i) => <li key={i} data-ok={c.ok}><b>{c.ok ? "PASS" : "FAIL"}</b> {c.label}<small>{c.detail}</small></li>)}
       </ul>

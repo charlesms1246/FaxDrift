@@ -2,33 +2,17 @@ import { Btn } from "./kit.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FEATURES, LIVE_ONLY, type Feature } from "../config.ts";
 import type { Game } from "../game/types.ts";
-import { Lock } from "lucide-react";
-import { Machine } from "./art.tsx";
+import { friendly } from "../game/errors.ts";
+import { Loader, stageInfo } from "./loader.tsx";
 import { createContext, useContext } from "react";
 
 export const GameContext = createContext<Game | null>(null);
 
-/** The message line in the cabinet's base bar. A turn sets it while it is on screen. */
-export interface Note { text: string; skippable: boolean }
-export const TickerContext = createContext<(note: Note | null) => void>(() => {});
-export const SKIP_EVENT = "fd:skip";
-export function useTicker(text: string, skippable: boolean) {
-  const set = useContext(TickerContext);
-  useEffect(() => { set({ text, skippable }); return () => set(null); }, [set, text, skippable]);
-}
-/** Runs `skip` when the base bar's Skip button is pressed. */
-export function useSkipEvent(skip: () => void) {
-  const latest = useRef(skip);
-  latest.current = skip;
-  useEffect(() => {
-    const on = () => latest.current();
-    addEventListener(SKIP_EVENT, on);
-    return () => removeEventListener(SKIP_EVENT, on);
-  }, []);
-}
+/** A swipe to the right on the board: play the card. */
+export const PLAY_EVENT = "fd:play";
 export const useGame = () => useContext(GameContext)!;
 
-const message = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0]!.slice(0, 200) : "The line dropped");
+const message = friendly;
 
 /** Runs one action at a time and keeps its progress and error for the screen. */
 export function useAction() {
@@ -73,21 +57,19 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[], everyMs = 0,
   return { data, error, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
-export function Wait({ stage }: { stage: string }) {
-  return (
-    <div className="wait" role="status">
-      <Machine busy><div className="feed-lines" aria-hidden="true"><i /><i /><i /><i /><i /></div></Machine>
-      <p>{stage}…</p>
-    </div>
-  );
+/** A friendly loader for anything that takes a moment. The stage text is turned into plain words and a step. */
+export function Wait({ stage, phase, steps = false }: { stage: string; phase?: "next"; steps?: boolean }) {
+  if (!steps) return <Loader title={stage.replace(/on-chain/gi, "").replace(/\s+/g, " ").trim()} />;
+  const { title, step } = stageInfo(stage, phase);
+  return <Loader title={title} step={step} />;
 }
 
 export const Oops = ({ error }: { error: string | null }) => (error ? <p className="oops" role="alert">{error}</p> : null);
 
-export function Sheet({ from, to, page, kind = "", children }: { from: string; to: string; page: string; kind?: string; children: ReactNode }) {
+export function Sheet({ from, page, kind = "", children }: { from: string; to?: string; page: string; kind?: string; children: ReactNode }) {
   return (
     <section className={`sheet paper-sheet ${kind}`}>
-      <header className="cover"><span>From {from}</span><span>To {to}</span><span>Page {page}</span></header>
+      <header className="cover"><span>{from}</span><span>{page}</span></header>
       {children}
     </section>
   );
@@ -98,21 +80,14 @@ export function useUnlocked(feature: Feature): boolean {
   return FEATURES[feature] && (!LIVE_ONLY.has(feature) || game.live !== null);
 }
 
-/** Shows the feature when it works here, otherwise a locked card that cannot be opened. */
-export function Locked({ feature, title, children, open }: { feature: Feature; title: string; children: ReactNode; open?: ReactNode }) {
-  if (useUnlocked(feature)) return <>{open}</>;
-  return (
-    <div className="locked" aria-disabled="true">
-      <h3><Lock aria-hidden="true" /> {title}</h3>
-      <p>{children}</p>
-      <span className="chip dim">{FEATURES[feature] ? "on the live line" : "coming soon"}</span>
-    </div>
-  );
+/** Shows the feature when it works here; a feature that is not ready is simply not shown. */
+export function Locked({ feature, open }: { feature: Feature; title?: string; children?: ReactNode; open?: ReactNode }) {
+  return useUnlocked(feature) ? <>{open}</> : null;
 }
 
 export interface Cover { title: string; text: string }
 
-/** Shows its children once there is a player; before that, what the screen is for and how to get in. */
+/** Shows its children once there is a player; before that, one short card and one button. */
 export function Connect({ children, cover }: { children: ReactNode; cover?: Cover }) {
   const game = useGame();
   const { stage, error, run } = useAction();
@@ -120,28 +95,28 @@ export function Connect({ children, cover }: { children: ReactNode; cover?: Cove
   if (player) return <>{children}</>;
   if (stage) return <Wait stage={stage} />;
   const practice = game.mode === "practice";
-  const button = (
-    <Btn onClick={() => run(async (p) => setPlayer(await game.connect(p)))}>
-      {practice ? "Pick up the line" : "Connect wallet"}
-    </Btn>
-  );
   return (
-    <section className="sheet cover-sheet">
-      {cover && <><h1>{cover.title}</h1><p className="lede">{cover.text}</p></>}
-      <p>{practice
-        ? "Practice line: bots answer, nothing leaves this tab."
-        : "Sign once to get a play-only key. You pay no gas, and you can revoke it under Account."}</p>
-      <div className="cta">
-        {button}
-        {!practice && <Btn tone="steel" href={`?practice${location.hash}`}>Try it without a wallet</Btn>}
-      </div>
+    <section className="sheet gate">
+      {cover && <h1>{cover.title}</h1>}
+      <p>{cover?.text ?? "Connect to join in."}</p>
+      <Btn onClick={() => run(async (p) => setPlayer(await game.connect(p)))}>{practice ? "Start" : "Connect wallet"}</Btn>
+      {!practice && <a className="soft-link" href={`?practice${location.hash}`}>Try it without a wallet</a>}
       <Oops error={error} />
     </section>
   );
 }
 
+const ADJECTIVES = ["Brave", "Calm", "Clever", "Cosy", "Daring", "Eager", "Fuzzy", "Gentle", "Jolly", "Keen", "Lucky", "Merry", "Nimble", "Plucky", "Quick", "Sunny", "Witty", "Zesty"];
+const ANIMALS = ["Otter", "Fox", "Heron", "Lynx", "Panda", "Gecko", "Badger", "Falcon", "Koala", "Llama", "Moth", "Newt", "Owl", "Puffin", "Quokka", "Seal", "Tapir", "Yak"];
+
+/** A stable, friendly name for a wallet, so no address is ever shown to a player. */
+export const nameOf = (address: string) => {
+  const n = parseInt(address.slice(2, 10) || "0", 16);
+  return `${ADJECTIVES[n % ADJECTIVES.length]} ${ANIMALS[Math.floor(n / ADJECTIVES.length) % ANIMALS.length]}`;
+};
+
 export const who = (address: string, me: string | null) =>
-  !address || /^0x0{40}$/.test(address) ? "nobody" : address === me ? "you" : `${address.slice(0, 6)}…${address.slice(-4)}`;
+  !address || /^0x0{40}$/.test(address) ? "nobody" : address === me ? "you" : nameOf(address);
 
 /** Token amounts have six decimals. */
 export const money = (units: bigint) => `${units / 1_000_000n}.${String(units % 1_000_000n).padStart(6, "0").slice(0, 2)} cUSDT`;

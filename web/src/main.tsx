@@ -10,9 +10,9 @@ const root = createRoot(document.getElementById("root")!);
 const relayer = import.meta.env.VITE_RELAYER_URL;
 const practice = !relayer || new URLSearchParams(location.search).has("practice");
 
-/** The cabinet's faces are loaded before the first paint, so no fallback font flashes where Rajdhani or Share Tech Mono belong. */
+/** The faces are loaded before the first paint, so no fallback font flashes. */
 const fonts = Promise.race([
-  Promise.all(['500 1em Rajdhani', '600 1em Rajdhani', '700 1em Rajdhani', '400 1em "Share Tech Mono"', '400 1em "Noto Sans Variable"'].map((f) => document.fonts.load(f))),
+  Promise.all(['400 1em "Inter Variable"', '700 1em "Inter Variable"', '400 1em "Share Tech Mono"'].map((f) => document.fonts.load(f))),
   new Promise((done) => setTimeout(done, 1500)),
 ]).catch(() => {});
 
@@ -26,7 +26,7 @@ async function load(): Promise<Game> {
   return game;
 }
 
-root.render(<p className="oops" role="status">Warming up the line...</p>);
+root.render(<p className="boot" role="status">Loading…</p>);
 
 Promise.all([load(), fonts]).then(
   ([game]) => root.render(
@@ -34,5 +34,5 @@ Promise.all([load(), fonts]).then(
       <GameContext.Provider value={game}><App /></GameContext.Provider>
     </StrictMode>,
   ),
-  () => root.render(<p className="oops">The line is down. <a href="?practice">Play the practice line</a> or reload to retry.</p>),
+  () => root.render(<p className="boot">Cannot connect right now. <a href="?practice">Play practice cards</a> or reload to retry.</p>),
 );

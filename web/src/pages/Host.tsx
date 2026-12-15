@@ -1,7 +1,6 @@
 import { Btn } from "../ui/kit.tsx";
 import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
-import { PLAYER_SECS } from "../game/clock.ts";
 import { communitySecret, MAX_CODE, normalizeCode } from "../game/community.ts";
 import { encodeFilters, remember } from "../game/dictionaries.ts";
 import { MODEL_CONSENT, modelFailed } from "../game/model.ts";
@@ -63,68 +62,64 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
 
   if (stage) return <Wait stage={stage} />;
   return (
-    <form className="sheet host" onSubmit={create}>
-      <h2>Host a room</h2>
-      <p>{PLAYER_SECS} seconds a turn.</p>
-      {canTeam && <label className="check"><input type="checkbox" checked={teams} onChange={(e) => { setTeams(e.target.checked); if (e.target.checked) { setStaked(false); setSeats((n) => Math.max(4, n - (n % 4))); } }} />Team relay: two teams, one hidden prompt</label>}
-      <label>Seats <output>{seats}</output>
-        <input type="range" min={4} max={12} step={teams ? 4 : 1} value={seats} onChange={(e) => setSeats(+e.target.value)} />
-      </label>
-      <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
-      {botsOn && model.data && <label className="check"><input type="checkbox" checked={readers} onChange={(e) => setReaders(e.target.checked)} />{MODEL_CONSENT}</label>}
-      {canLossy && <label className="check"><input type="checkbox" checked={lossy} onChange={(e) => setLossy(e.target.checked)} />Lossy Fax (experimental): drawings arrive blurred</label>}
-      <label className="check"><input type="checkbox" checked={closed} disabled={!!community} onChange={(e) => setPrivate(e.target.checked)} />Invite only (no bots)</label>
-      <Locked feature="community" title="Community code" open={
-        <label>Community code (optional)
-          <input value={code} maxLength={MAX_CODE} onChange={(e) => setCode(e.target.value)} />
-          <small>{badCode ? "Use 6 or more letters, digits or hyphens." : "Anyone who knows the code can join its rooms and see their history."}</small>
-        </label>
-      }>
-        Host under a shared code.
-      </Locked>
-      <fieldset>
-        <legend>Word packs</legend>
-        {PACKS.map((pack) => (
-          <label key={pack} className="check">
-            <input type="checkbox" checked={packs.includes(pack)}
-              onChange={(e) => setPacks(e.target.checked ? PACKS.filter((p) => p === pack || packs.includes(p)) : packs.filter((p) => p !== pack))} />
-            {pack}
-          </label>
-        ))}
-        <label className="check"><input type="checkbox" checked={level === 2} onChange={(e) => setLevel(e.target.checked ? 2 : 1)} />include harder words</label>
+    <form className="tile host" onSubmit={create}>
+      <h1>New room</h1>
+      <fieldset className="seg-set">
+        <legend>Players</legend>
+        <div className="seg">
+          {[4, 6, 8, 12].map((n) => (
+            <button key={n} type="button" aria-pressed={seats === n} onClick={() => setSeats(teams ? Math.max(4, n - (n % 4)) : n)}>{n}</button>
+          ))}
+        </div>
       </fieldset>
-      <label>Your own words (comma separated; letters only, travels in the invite link)
-        <textarea value={custom} maxLength={8000} onChange={(e) => setCustom(e.target.value)} />
-      </label>
+      <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
+      <label className="check"><input type="checkbox" checked={closed} disabled={!!community} onChange={(e) => setPrivate(e.target.checked)} />Invite only</label>
       <Btn disabled={badCode}>Create room</Btn>
       <Oops error={error} />
-      <Locked feature="paidRooms" title="More than 5 rooms a day"
-        open={<p>Five rooms per UTC day are free. After that your wallet pays the host fee in cUSDT before the room opens.</p>}>
-        Pay for extra rooms in cUSDT.
-      </Locked>
-      <Locked feature="staked" title="Staked room" open={canStake && !teams && (
-        <fieldset className="stake">
-          <legend>Staked room</legend>
-          <label className="check"><input type="checkbox" checked={staked} onChange={(e) => setStaked(e.target.checked)} />Every seat stakes cUSDT (no bots)</label>
-          {staked && (
-            <>
-              <label>Stake per seat<input type="number" min="0.01" max="1000000" step="0.01" required value={stake} onChange={(e) => setStake(e.target.value)} /></label>
-              <p className="warn">The highest relay score takes the pot; ties split it. Nothing stops one person holding several seats or players colluding. Only play with people you trust.</p>
-            </>
-          )}
-        </fieldset>
-      )}>
-        Every seat stakes cUSDT; the best relay score takes the pot.
-      </Locked>
-      <Locked feature="drawingProof" title="Proven drawings">Reject malformed pages with a zero-knowledge proof.</Locked>
+      <details className="fold">
+        <summary>More options</summary>
+        <div className="col">
+          {canTeam && <label className="check"><input type="checkbox" checked={teams} onChange={(e) => { setTeams(e.target.checked); if (e.target.checked) { setStaked(false); setSeats((n) => Math.max(4, n - (n % 4))); } }} />Two teams, one hidden prompt</label>}
+          {botsOn && model.data && <label className="check"><input type="checkbox" checked={readers} onChange={(e) => setReaders(e.target.checked)} />{MODEL_CONSENT}</label>}
+          {canLossy && <label className="check"><input type="checkbox" checked={lossy} onChange={(e) => setLossy(e.target.checked)} />Blurred drawings (experimental)</label>}
+          <Locked feature="community" open={
+            <label>Community code (optional)
+              <input value={code} maxLength={MAX_CODE} onChange={(e) => setCode(e.target.value)} />
+              <small>{badCode ? "Use 6 or more letters, digits or hyphens." : "Anyone who knows the code can join its rooms."}</small>
+            </label>
+          } />
+          <fieldset>
+            <legend>Word packs</legend>
+            {PACKS.map((pack) => (
+              <label key={pack} className="check">
+                <input type="checkbox" checked={packs.includes(pack)}
+                  onChange={(e) => setPacks(e.target.checked ? PACKS.filter((p) => p === pack || packs.includes(p)) : packs.filter((p) => p !== pack))} />
+                {pack}
+              </label>
+            ))}
+            <label className="check"><input type="checkbox" checked={level === 2} onChange={(e) => setLevel(e.target.checked ? 2 : 1)} />include harder words</label>
+          </fieldset>
+          <label>Your own words (comma separated)
+            <textarea value={custom} maxLength={8000} onChange={(e) => setCustom(e.target.value)} />
+          </label>
+          <Locked feature="staked" open={canStake && !teams && (
+            <fieldset className="stake">
+              <legend>Staked room</legend>
+              <label className="check"><input type="checkbox" checked={staked} onChange={(e) => setStaked(e.target.checked)} />Every seat stakes cUSDT (no bots)</label>
+              {staked && (
+                <>
+                  <label>Stake per seat<input type="number" min="0.01" max="1000000" step="0.01" required value={stake} onChange={(e) => setStake(e.target.value)} /></label>
+                  <p className="warn">The highest relay score takes the pot; ties split it. Only play with people you trust.</p>
+                </>
+              )}
+            </fieldset>
+          )} />
+        </div>
+      </details>
     </form>
   );
 }
 
 export const Host = ({ preset, code }: { preset: string; code: string }) => (
-  <>
-    <Connect cover={{ title: "Host a room", text: "Set the seats, the clock and the word packs, then send friends the invite link. Every player starts a chain." }}><Form key={`${preset}:${code}`} preset={preset} code={code} /></Connect>
-    <a className="row-link" href="#/events"><strong>Events</strong><span>Daily Roll, team relay and more</span></a>
-    <a className="row-link" href="#/community"><strong>Community rooms</strong><span>Share a code; its rooms keep their history</span></a>
-  </>
+  <Connect cover={{ title: "New room", text: "Connect to host a room for your friends." }}><Form key={`${preset}:${code}`} preset={preset} code={code} /></Connect>
 );

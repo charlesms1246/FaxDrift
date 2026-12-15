@@ -1,6 +1,8 @@
 import { Eraser, Highlighter, Pencil, Undo2 } from "lucide-react";
-import { Btn, FaxFrame, Panel, Plate } from "../ui/kit.tsx";
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { Card } from "../ui/kit.tsx";
+import { Actions } from "../ui/parts.tsx";
+import { useKeys } from "../ui/keys.ts";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { CANVAS, type Point, type Stroke } from "../../../shared/src/strokes.ts";
 import { isEnough } from "./effort.ts";
 import { LossyView } from "./LossyView.tsx";
@@ -9,8 +11,8 @@ import { lossyCodec } from "../game/lossy.ts";
 
 const MAX_LIVE_STROKES = 255;
 
-/** Two pieces for the turn grid: the paper to draw on, and the tools beside it. */
-export function DrawingPad({ onSend, onChange, blurred = false, page, skip }: { onSend: (strokes: Stroke[]) => void; onChange?: (strokes: Stroke[]) => void; blurred?: boolean; page: string; skip?: ReactNode }) {
+/** Three rows for the play screen: the paper to draw on, a pill of tools, and the skip and send buttons. */
+export function DrawingPad({ onSend, onChange, blurred = false, top, overlay, disabled = false, onSkip }: { onSend: (strokes: Stroke[]) => void; onChange?: (strokes: Stroke[]) => void; blurred?: boolean; top?: ReactNode; overlay?: ReactNode; disabled?: boolean; onSkip?: () => void }) {
   const [preview, setPreview] = useState<bigint[] | null>(null);
   const ref = useRef<HTMLCanvasElement>(null);
   const live = useRef<Stroke | null>(null);
@@ -59,37 +61,38 @@ export function DrawingPad({ onSend, onChange, blurred = false, page, skip }: { 
     if (s) setStrokes((all) => [...all, s]);
   };
 
+  const ready = isEnough(strokes) && !disabled;
+  const undo = () => setStrokes((all) => all.slice(0, -1));
+  useKeys("draw", (a) => {
+    if (a.type === "undo") { undo(); return true; }
+    if (a.type === "eraser") { setErase((v) => !v); return true; }
+    if (a.type === "bold") { setSize((v) => (v ? 0 : 1)); return true; }
+    if (a.type === "colour") { setColor((c) => (c + a.dir + 4) % 4); setErase(false); return true; }
+    if (a.type === "send" || a.type === "play") { if (ready) onSend(strokes); return true; }
+    return false;
+  });
+
   return (
     <>
-      <FaxFrame className="pad">
+      <Card className="pad" top={top} overlay={overlay}>
         <canvas
           ref={ref} width={CANVAS} height={CANVAS} aria-label="Drawing canvas"
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
         />
-      </FaxFrame>
-      <Panel className="tight tools-panel">
-        <Plate as="h3" className="tab-plate">Tools</Plate>
-        <div className="tool-grid" role="toolbar" aria-label="Drawing tools">
-          {INKS.slice(0, 4).map((ink, i) => (
-            <button key={ink} className={`ink ink${i}`} aria-label={`Ink ${i + 1}`} aria-pressed={!erase && color === i}
-              onClick={() => { setColor(i); setErase(false); }} />
-          ))}
-          <Btn tone="steel" className="t-fine" aria-pressed={size === 0} onClick={() => setSize(0)}><Pencil aria-hidden="true" />Fine</Btn>
-          <Btn tone="steel" className="t-bold" aria-pressed={size === 1} onClick={() => setSize(1)}><Highlighter aria-hidden="true" />Bold</Btn>
-          <Btn tone="steel" className="t-erase" aria-pressed={erase} onClick={() => setErase((v) => !v)}><Eraser aria-hidden="true" />Eraser</Btn>
-          <Btn tone="steel" className="t-undo" disabled={!strokes.length} onClick={() => setStrokes((all) => all.slice(0, -1))}><Undo2 aria-hidden="true" />Undo</Btn>
-          {skip}
-        </div>
-        {blurred && (
-          <div className="preview">
-            <p>Lossy Fax: your drawing arrives blurred, without colour. Big simple shapes survive best.</p>
-            {preview && <LossyView code={preview} label="Preview of what the reader will receive" />}
-          </div>
-        )}
-        <Btn disabled={!isEnough(strokes)} onClick={() => onSend(strokes)}>
-          {isEnough(strokes) ? "Send fax" : "Draw a bit more"}
-        </Btn>
-      </Panel>
+        {blurred && preview && <div className="blur-preview"><LossyView code={preview} label="Preview of what the reader will receive" /></div>}
+      </Card>
+      <div className="tools" role="toolbar" aria-label="Drawing tools">
+        {INKS.slice(0, 4).map((ink, i) => (
+          <button key={ink} type="button" className="ink" style={{ "--ink": ink } as CSSProperties} aria-label={`Colour ${i + 1}`} aria-pressed={!erase && color === i}
+            onClick={() => { setColor(i); setErase(false); }} />
+        ))}
+        <span className="sep" aria-hidden="true" />
+        <button type="button" className="tool" aria-label="Fine pen" title="Fine pen" aria-pressed={size === 0} onClick={() => setSize(0)}><Pencil aria-hidden="true" /></button>
+        <button type="button" className="tool" aria-label="Bold pen" title="Bold pen" aria-pressed={size === 1} onClick={() => setSize(1)}><Highlighter aria-hidden="true" /></button>
+        <button type="button" className="tool" aria-label="Eraser" title="Eraser" aria-pressed={erase} onClick={() => setErase((v) => !v)}><Eraser aria-hidden="true" /></button>
+        <button type="button" className="tool" aria-label="Undo" title="Undo" disabled={!strokes.length} onClick={undo}><Undo2 aria-hidden="true" /></button>
+      </div>
+      <Actions onSkip={onSkip} canSend={ready} onSend={() => onSend(strokes)} label={isEnough(strokes) ? "Send drawing" : "Draw a bit more first"} />
     </>
   );
 }

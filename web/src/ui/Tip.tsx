@@ -29,7 +29,7 @@ export function Tip({ to }: { to: string }) {
       {open && (
         <form className="col" onSubmit={send}>
           <label>cUSDT<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-          <p><small>To <code>{to}</code> from your wallet; you pay the gas. That you tipped is public, the amount is not.</small></p>
+          <p className="note">Sent from your wallet. Only you two see the amount.</p>
           <Btn disabled={!units}>{units ? `Send ${money(units)}` : "Enter an amount"}</Btn>
           <Btn tone="steel" type="button" onClick={() => setOpen(false)}>Cancel</Btn>
         </form>

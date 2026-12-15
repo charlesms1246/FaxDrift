@@ -42,13 +42,21 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
 
   return (
     <>
-      <div className="seats unit">
-        <h2>Room {id} · {room.finished ? "printed" : room.started ? room.teams ? `round ${room.round} of ${room.steps - 1}` : `round ${room.round + 1} of ${room.steps}` : `${room.taken.length} of ${room.seats} seats`}</h2>
-        <ol>{Array.from({ length: room.seats }, (_, i) => <li key={i} data-taken={!!room.taken[i]}>{room.teams && <b>{i % 2 ? "B" : "A"} </b>}{room.taken[i] ? who(room.taken[i]!, me) : "empty"}</li>)}</ol>
-      </div>
-      {room.lossy && <p>Lossy Fax: drawings arrive blurred.</p>}
-      {model && <p className="warn">{MODEL_NOTICE}</p>}
-      {!model && modelFailed.has(id) && <p className="warn">The server did not accept the hosted model for this room, so its bots will not use it.</p>}
+      {!turn && (
+        <div className="seats tile">
+          <h1>{room.finished ? "Printed" : room.started ? room.teams ? `Round ${room.round} of ${room.steps - 1}` : `Round ${room.round + 1} of ${room.steps}` : "Waiting for players"}</h1>
+          <ol aria-label={`${room.taken.length} of ${room.seats} seats taken`}>
+            {Array.from({ length: room.seats }, (_, i) => (
+              <li key={i} data-taken={!!room.taken[i]} data-me={!!room.taken[i] && room.taken[i] === me} title={room.taken[i] ? who(room.taken[i]!, me) : "Empty seat"}>
+                {room.taken[i] ? who(room.taken[i]!, me).charAt(0) : ""}
+              </li>
+            ))}
+          </ol>
+          <p className="stats"><b>{room.taken.length}</b> of {room.seats} seats</p>
+        </div>
+      )}
+      {model && !turn && <p className="note">{MODEL_NOTICE}</p>}
+      {!model && modelFailed.has(id) && <p className="note">The hosted model was not accepted for this room, so its bots will not use it.</p>}
       {status && !status.active && <PayPanel id={id} status={status} host={room.creator === me} onDone={state.reload} />}
       {staked && <StakePanel id={id} secret={secret} room={room} onDone={state.reload} />}
       {!staked && status?.active !== false && room.mySeat === null && !room.started && (
@@ -63,20 +71,18 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
       {room.started && !room.finished && !turn && (
         <>
           <Wait stage={waiting(room)} />
-          {Date.now() > room.deadline && game.live && <p>Time is up. The house moves the round on by itself.</p>}
           {/* On the live line the keeper does this, so the wallet is only offered once it is clearly late. */}
           {Date.now() > room.deadline + (game.live ? KEEPER_GRACE_MS : 0) && (
             <Btn tone="steel" small={!!game.live} onClick={() => run(async () => { await game.advance(id); state.reload(); })}>
-              {game.live ? "Move it on yourself (you pay gas)" : "Deadline passed: move on"}
+              Move on without them
             </Btn>
           )}
         </>
       )}
       {room.finished && (
         <div className="center">
-          <p>The roll has printed.</p>
+          <p>Your roll is ready.</p>
           {room.teamScores && <p className="received">Team A {room.teamScores[0]} : {room.teamScores[1]} Team B</p>}
-          {room.teamScores && <p><small>Relay points; they appear once the chains are scored.</small></p>}
           {room.chainIds.map((c, i) => <Btn tone="steel" key={c} href={`#/roll/${c}`}>Chain {i + 1}</Btn>)}
         </div>
       )}
@@ -92,12 +98,12 @@ export function RoomPage({ id, params }: { id: string; params: URLSearchParams }
   // The hash in the room must match what this builds, so a tampered list is simply not used.
   if (filters) try { remember(filters); } catch { /* too few words: treated as unknown */ }
   const secret = /^0x[0-9a-f]{64}$/.test(params.get("s") ?? "") ? params.get("s")! : "";
-  return <Connect cover={{ title: `Room ${id}`, text: "You have been invited to a chain. Draw what reaches you, read what you are shown, and see the whole roll at the end." }}><div className="room"><Lobby id={id} secret={secret} /></div></Connect>;
+  return <Connect cover={{ title: "You are invited", text: "Join the room to play." }}><div className="room"><Lobby id={id} secret={secret} /></div></Connect>;
 }
 
 function waiting(room: Room) {
-  if (room.mySeat === null) return "This room is playing. Its pages stay sealed until the print";
+  if (room.mySeat === null) return "This room is playing. Pages stay hidden until the print";
   const myRound = room.teams ? Math.floor(room.mySeat / 2) + 1 : null;
-  if (myRound !== null && myRound > room.round) return `Your turn comes in round ${myRound}. Waiting`;
-  return "Your page is in the pipe. Waiting for the others";
+  if (myRound !== null && myRound > room.round) return `Your turn comes in round ${myRound}`;
+  return "Waiting for the others";
 }
