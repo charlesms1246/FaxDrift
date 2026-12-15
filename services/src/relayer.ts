@@ -15,10 +15,12 @@ export interface RelayerOptions {
   walletClient: WalletClient;
   budget: Budget;
   blobs: BlobStore;
-  /** Upper bounds per batch. Drawing moves are the expensive ones in FHE compute units. */
+  /** Upper bounds per batch, beside the FHE compute budget and the gas estimate. */
   maxMoves?: number;
   maxDrawings?: number;
   maxQueue?: number;
+  /** Batches sent and not yet mined. */
+  maxInFlight?: number;
 }
 
 const MAX_STATUSES = 20_000;
@@ -26,16 +28,33 @@ const MAX_STATUSES = 20_000;
 const TX_GAS_CAP = 16_700_000n;
 
 const MAX_QUEUED_PER_PLAYER = 24;
+/**
+ * A transaction has 20M FHE compute units. Past that a move fails inside an otherwise successful batch,
+ * which no gas estimate shows, so batches are filled by the measured cost of each kind.
+ */
+const HCU_BUDGET = 19_000_000;
+const HCU: Partial<Record<number, number>> = {
+  [MoveKind.SubmitDrawing]: 2_900_000,
+  [MoveKind.SubmitCode]: 3_300_000,
+  [MoveKind.SubmitWords]: 1_150_000,
+  [MoveKind.TakeTurn]: 960_000,
+  [MoveKind.JoinRoom]: 200_000,
+};
+/** Unused gas is refunded. The flat part covers a move that costs more once an earlier batch has landed. */
+const GAS_HEADROOM = 1_500_000n;
+
+type Item = { id: string; move: Move; retried?: boolean };
 
 export class Relayer {
-  private queue: { id: string; move: Move; retried?: boolean }[] = [];
+  private queue: Item[] = [];
   private statuses = new Map<string, MoveStatus>();
   private pending = new Set<string>();
   private busy = false;
+  private inFlight = new Set<Promise<void>>();
   private opts: Required<RelayerOptions>;
 
   constructor(options: RelayerOptions) {
-    this.opts = { maxMoves: 12, maxDrawings: 3, maxQueue: 500, ...options };
+    this.opts = { maxMoves: 12, maxDrawings: 6, maxQueue: 500, maxInFlight: 8, ...options };
   }
 
   status(id: string): MoveStatus | undefined {
@@ -93,20 +112,15 @@ export class Relayer {
     }
   }
 
-  private take(): { id: string; move: Move; retried?: boolean }[] {
-    const batch: { id: string; move: Move; retried?: boolean }[] = [];
+  private take(): Item[] {
+    const batch: Item[] = [];
     let drawings = 0;
-    let codes = 0;
+    let units = 0;
     while (this.queue.length && batch.length < this.opts.maxMoves) {
-      // An encrypted drawing code costs about 3.3M of the 20M compute units a transaction has.
-      if (this.queue[0]!.move.kind === MoveKind.SubmitCode) {
-        if (codes === 2) break;
-        codes++;
-      }
-      if (this.queue[0]!.move.kind === MoveKind.SubmitDrawing) {
-        if (drawings === this.opts.maxDrawings) break;
-        drawings++;
-      }
+      const { kind } = this.queue[0]!.move;
+      units += HCU[kind] ?? 0;
+      if (units > HCU_BUDGET && batch.length) break;
+      if (kind === MoveKind.SubmitDrawing && ++drawings > this.opts.maxDrawings) break;
       batch.push(this.queue.shift()!);
     }
     return batch;
@@ -117,31 +131,49 @@ export class Relayer {
     this.setStatus(item.id, status);
   }
 
-  /** Send at most one batch. Calls never overlap, which keeps the account nonce in order. */
+  /**
+   * Send what is waiting, without waiting for any of it to be mined. Sending never overlaps, which keeps
+   * the account nonce in order; several batches may await their receipts at once.
+   */
   async flush(): Promise<void> {
-    if (this.busy || !this.queue.length) return;
+    if (this.busy) return;
     this.busy = true;
+    try {
+      // Only what was waiting at the start: a move coming back for its retry goes with a later call.
+      let waiting = this.queue.length;
+      while (waiting > 0 && this.queue.length && this.inFlight.size < this.opts.maxInFlight) {
+        waiting -= await this.sendBatch();
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Sends the next batch and says how many moves left the queue. */
+  private async sendBatch(): Promise<number> {
     const items = this.take();
+    let cutBack = 0;
     const unsettled = new Set(items);
-    const settle = (item: (typeof items)[number], status: MoveStatus) => {
+    const settle = (item: Item, status: MoveStatus) => {
       unsettled.delete(item);
       this.finish(item, status);
     };
     try {
-      const good: typeof items = [];
+      const good: Item[] = [];
       // Checked together: one at a time added seconds to a full batch.
       const errors = await Promise.all(items.map((item) => this.simulate(item.move)));
       items.forEach((item, i) => {
         if (errors[i]) settle(item, { status: "failed", error: errors[i]! });
         else good.push(item);
       });
-      if (!good.length) return;
+      if (!good.length) return items.length;
       const { publicClient, walletClient, contract, budget, blobs } = this.opts;
-      const callFor = (list: typeof good) => ({
+      const callFor = (list: Item[]) => ({
         address: contract, abi: moveAbi, functionName: "submitBatch" as const,
         args: [list.map((g) => g.move)] as const, account: walletClient.account!,
       });
-      // Shrink until the batch fits in one transaction; what is cut goes first in the next one.
+      // Halve until the batch fits in one transaction; what is cut goes first in the next one. Halving,
+      // because every estimate is a round trip and some nodes put large FHE batches far over their real cost.
       let gas: bigint;
       for (;;) {
         try {
@@ -151,45 +183,65 @@ export class Relayer {
         } catch (e) {
           if (good.length === 1) throw e;
         }
-        const cut = good.pop()!;
-        unsettled.delete(cut);
-        this.queue.unshift(cut);
+        const cut = good.splice(Math.ceil(good.length / 2));
+        cutBack += cut.length;
+        for (const item of cut) unsettled.delete(item);
+        this.queue.unshift(...cut);
       }
       // A failed move is caught inside the contract, so estimates can run low: leave head room.
-      const limit = (gas * 13n) / 10n;
+      const limit = (gas * 13n) / 10n + GAS_HEADROOM;
       gas = limit > TX_GAS_CAP ? TX_GAS_CAP : limit;
       const call = callFor(good);
       const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
       if (!budget.allows(gas * maxFeePerGas)) {
         for (const g of good) settle(g, { status: "failed", error: "daily gas budget reached" });
-        return;
+        return items.length - cutBack;
       }
       for (const g of good) if (g.move.sealedDrawing !== "0x") await blobs.put(g.move.sealedDrawing);
       const reserved = gas * maxFeePerGas;
       budget.record(reserved);
       const hash = await walletClient.writeContract({ ...call, gas, chain: walletClient.chain });
-      for (const g of good) this.setStatus(g.id, { status: "sent", txHash: hash });
+      for (const g of good) {
+        unsettled.delete(g);
+        this.setStatus(g.id, { status: "sent", txHash: hash });
+      }
+      const flight: Promise<void> = this.confirm(hash, good, reserved).finally(() => this.inFlight.delete(flight));
+      this.inFlight.add(flight);
+    } catch (e) {
+      console.error("batch failed:", e instanceof BaseError ? e.shortMessage : e);
+      for (const item of unsettled) settle(item, { status: "failed", error: "could not send, try again" });
+    }
+    return items.length - cutBack;
+  }
+
+  /** Resolves when every batch sent so far has been accounted for. */
+  async idle(): Promise<void> {
+    await Promise.all(this.inFlight);
+  }
+
+  /** Reads one batch's receipt and gives each of its moves a result. Never rejects. */
+  private async confirm(hash: Hex, sent: Item[], reserved: bigint): Promise<void> {
+    const { publicClient, contract, budget } = this.opts;
+    try {
       const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
       budget.record(receipt.gasUsed * receipt.effectiveGasPrice - reserved);
       const results = parseEventLogs({
         abi: moveAbi, eventName: "MoveResult",
         logs: receipt.logs.filter((l) => l.address.toLowerCase() === contract.toLowerCase()),
       });
-      good.forEach((g, i) => {
+      const again: Item[] = [];
+      sent.forEach((g, i) => {
         const ok = receipt.status === "success" && results.find((r) => r.args.index === BigInt(i))?.args.ok === true;
-        if (ok) settle(g, { status: "applied", txHash: hash });
-        else if (!g.retried && receipt.status === "success") {
-          // It passed on its own, so it most likely ran into the batch's FHE compute limit.
-          unsettled.delete(g);
-          this.queue.unshift({ ...g, retried: true });
-          this.setStatus(g.id, { status: "queued" });
-        } else settle(g, { status: "failed", txHash: hash, error: "rejected on-chain" });
+        if (ok) this.finish(g, { status: "applied", txHash: hash });
+        // It passed on its own, so the batch is the likely cause: compute, or gas after an earlier batch.
+        else if (!g.retried) again.push({ ...g, retried: true });
+        else this.finish(g, { status: "failed", txHash: hash, error: "rejected on-chain" });
       });
+      for (const g of again) this.setStatus(g.id, { status: "queued" });
+      this.queue.unshift(...again);
     } catch (e) {
-      console.error("batch failed:", e instanceof BaseError ? e.shortMessage : e);
-      for (const item of unsettled) settle(item, { status: "failed", error: "could not send, try again" });
-    } finally {
-      this.busy = false;
+      console.error("receipt failed:", e instanceof BaseError ? e.shortMessage : e);
+      for (const g of sent) this.finish(g, { status: "failed", txHash: hash, error: "could not confirm, check the game" });
     }
   }
 }
