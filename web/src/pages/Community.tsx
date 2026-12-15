@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import { useState, type FormEvent } from "react";
 import { communitySecret, MAX_CODE, normalizeCode } from "../game/community.ts";
 import { DEFAULT_FILTERS } from "../../../shared/src/dictionary.ts";
@@ -43,9 +43,9 @@ export function Community({ code }: { code: string }) {
   return (
     <section className="sheet">
       <h1>Community rooms</h1>
-      <form className="panel" onSubmit={open}>
+      <form className="col" onSubmit={open}>
         <label>Community code<input value={input} maxLength={MAX_CODE} onChange={(e) => setInput(e.target.value)} /></label>
-        <Button variant="outline" disabled={!normalizeCode(input)}>Open</Button>
+        <Btn tone="steel" disabled={!normalizeCode(input)}>Open</Btn>
       </form>
       <p><small>Six or more letters, digits or hyphens. Anyone who knows or guesses it can join.</small></p>
       {current && <Connect><History key={current} code={current} /></Connect>}

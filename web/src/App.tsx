@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CircleUser, Layers, PlusSquare, Trophy } from "lucide-react";
+import { IdCard, Play, SquarePen, Trophy } from "lucide-react";
 import { DISCLAIMER, type Feature } from "./config.ts";
 import { Daily, Free, OddOneOut } from "./pages/Free.tsx";
 import { Gallery, Roll, Verify } from "./pages/Gallery.tsx";
@@ -9,14 +9,15 @@ import { Community } from "./pages/Community.tsx";
 import { Leaderboard } from "./pages/Leaderboard.tsx";
 import { About, Events } from "./pages/Misc.tsx";
 import { RoomPage } from "./pages/Room.tsx";
-import { useGame, useUnlocked } from "./ui/shared.tsx";
-import { Badge } from "./components/ui/badge.tsx";
+import { useUnlocked } from "./ui/shared.tsx";
+import { Plate, Wordmark } from "./ui/kit.tsx";
+import { ConnectButton, FheChip, Status } from "./ui/Status.tsx";
 
 const NAV = [
-  { href: "#/", label: "Play", icon: Layers, sections: ["", "daily", "odd", "room", "roll", "verify"] },
+  { href: "#/", label: "Play", icon: Play, sections: ["", "daily", "odd", "room", "roll", "verify"] },
   { href: "#/leaderboard", label: "Ranks", icon: Trophy, sections: ["leaderboard"] },
-  { href: "#/host", label: "Create", icon: PlusSquare, sections: ["host", "events", "community"] },
-  { href: "#/account", label: "Account", icon: CircleUser, sections: ["account", "gallery", "about"] },
+  { href: "#/host", label: "Create", icon: SquarePen, sections: ["host", "events", "community"] },
+  { href: "#/account", label: "Account", icon: IdCard, sections: ["account", "gallery", "about"] },
 ] as const;
 
 function useHash() {
@@ -53,29 +54,36 @@ function Page({ path, params }: { path: string; params: URLSearchParams }) {
 }
 
 export function App() {
-  const game = useGame();
   const hash = useHash();
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
   const section = path.split("/")[1] ?? "";
   return (
-    <div className="shell">
-      <nav aria-label="Main">
-        <a href="#/" className="logo"><img src="/icon.svg" alt="" width="32" height="32" />Fax Drift</a>
-        {NAV.map(({ href, label, icon: Icon, sections }) => (
-          <a key={href} href={href} className="tab" aria-current={(sections as readonly string[]).includes(section) ? "page" : undefined}>
-            <Icon aria-hidden="true" />{label}
-          </a>
-        ))}
-        <p className="disclaimer">{DISCLAIMER}</p>
-      </nav>
-      <div className="view">
-        {game.mode === "practice" && (
-          <p className="mode"><Badge variant="secondary">Practice line</Badge> Bots answer; nothing leaves this tab. {import.meta.env.VITE_RELAYER_URL && <a href="./">Go live</a>}</p>
-        )}
-        <header><a href="#/" className="marquee"><img src="/icon.svg" alt="" width="28" height="28" />Fax Drift</a></header>
-        <main><Page path={path} params={new URLSearchParams(query)} /></main>
-        <footer>{DISCLAIMER}</footer>
+    <div className="cabinet">
+      <header className="topbar">
+        <Wordmark />
+        <FheChip />
+        <ConnectButton small />
+      </header>
+      <div className="rail">
+        <nav aria-label="Main">
+          <Plate>Command</Plate>
+          <ul className="screen cmd">
+            {NAV.map(({ href, label, icon: Icon, sections }) => (
+              <li key={href}>
+                <a href={href} className="tab" aria-current={(sections as readonly string[]).includes(section) ? "page" : undefined}>
+                  <Icon aria-hidden="true" /><span>{label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <Status />
       </div>
+      <main><Page path={path} params={new URLSearchParams(query)} /></main>
+      <footer className="base">
+        <p className="disclaimer">{DISCLAIMER}</p>
+        <Wordmark />
+      </footer>
     </div>
   );
 }

@@ -1,8 +1,8 @@
-import { Badge } from "../components/ui/badge.tsx";
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "./kit.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FEATURES, LIVE_ONLY, type Feature } from "../config.ts";
 import type { Game } from "../game/types.ts";
+import { Lock } from "lucide-react";
 import { Machine } from "./art.tsx";
 import { createContext, useContext } from "react";
 
@@ -67,7 +67,7 @@ export const Oops = ({ error }: { error: string | null }) => (error ? <p classNa
 
 export function Sheet({ from, to, page, kind = "", children }: { from: string; to: string; page: string; kind?: string; children: ReactNode }) {
   return (
-    <section className={`sheet ${kind}`}>
+    <section className={`sheet paper-sheet ${kind}`}>
       <header className="cover"><span>From {from}</span><span>To {to}</span><span>Page {page}</span></header>
       {children}
     </section>
@@ -84,9 +84,9 @@ export function Locked({ feature, title, children, open }: { feature: Feature; t
   if (useUnlocked(feature)) return <>{open}</>;
   return (
     <div className="locked" aria-disabled="true">
-      <h3>🔒 {title}</h3>
+      <h3><Lock aria-hidden="true" /> {title}</h3>
       <p>{children}</p>
-      <Badge variant="outline">{FEATURES[feature] ? "on the live line" : "coming soon"}</Badge>
+      <span className="chip dim">{FEATURES[feature] ? "on the live line" : "coming soon"}</span>
     </div>
   );
 }
@@ -102,9 +102,9 @@ export function Connect({ children, cover }: { children: ReactNode; cover?: Cove
   if (stage) return <Wait stage={stage} />;
   const practice = game.mode === "practice";
   const button = (
-    <Button onClick={() => run(async (p) => setPlayer(await game.connect(p)))}>
+    <Btn onClick={() => run(async (p) => setPlayer(await game.connect(p)))}>
       {practice ? "Pick up the line" : "Connect wallet"}
-    </Button>
+    </Btn>
   );
   return (
     <section className="sheet cover-sheet">
@@ -114,7 +114,7 @@ export function Connect({ children, cover }: { children: ReactNode; cover?: Cove
         : "Sign once to get a play-only key. You pay no gas, and you can revoke it under Account."}</p>
       <div className="cta">
         {button}
-        {!practice && <Button variant="outline" asChild><a href={`?practice${location.hash}`}>Try it without a wallet</a></Button>}
+        {!practice && <Btn tone="steel" href={`?practice${location.hash}`}>Try it without a wallet</Btn>}
       </div>
       <Oops error={error} />
     </section>

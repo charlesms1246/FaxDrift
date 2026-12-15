@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import { useState } from "react";
 import { scoreChain } from "../../../shared/src/score.ts";
 import { wordsFor } from "../game/dictionaries.ts";
@@ -69,10 +69,10 @@ export function Roll({ id }: { id: string }) {
   const votes = (step: number, awards: Award[]) => (
     <div className="awards">
       {awards.map((award) => (
-        <Button key={award} variant="outline" size="sm" aria-pressed={voted[award] === step} disabled={!me || !!stage}
+        <Btn tone="steel" small key={award} aria-pressed={voted[award] === step} disabled={!me || !!stage}
           onClick={() => run(async () => { await game.vote(id, award, step); setVoted((v) => ({ ...v, [award]: step })); state.reload(); })}>
           {AWARD_NAMES[award]} {tally?.[award][step] ?? 0}
-        </Button>
+        </Btn>
       ))}
     </div>
   );
@@ -83,8 +83,8 @@ export function Roll({ id }: { id: string }) {
       <h1>Roll {id}</h1>
       <span className="rubber slam">printed</span>
       <p><strong>Streak:</strong> {hitStreak(chain)} consecutive readings hit the prompt, counted from the start.</p>
-      <p><Button variant="outline" size="sm" onClick={() => run(() => shareCard(chain, spell(chain, chain.promptWords), spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])))}>Save share card</Button></p>
-      <p><a href={`#/verify/${id}`}>Verify this roll</a>{!me && " · connect under Account to vote"}</p>
+      <p><Btn tone="steel" small onClick={() => run(() => shareCard(chain, spell(chain, chain.promptWords), spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])))}>Save share card</Btn></p>
+      <p><Btn tone="steel" small href={`#/verify/${id}`}>Verify this roll</Btn></p>{!me && <p><small>Connect under Account to vote.</small></p>}
       </div>
       <div className="roll">
       <Sheet from={chain.byGame ? "the house" : who(chain.starter, me)} to="drawer" page={`1/${pages}`}>
@@ -102,9 +102,9 @@ export function Roll({ id }: { id: string }) {
             {votes(d.step, ["drift"])}
             <Tip to={d.drawer} />
             {(d.strokes || d.code) && !reported.includes(d.step) && (
-              <Button variant="destructive" size="sm" onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
+              <Btn tone="danger" small onClick={() => run(async () => { await game.report(id, d.step, "offensive"); setReported((r) => [...r, d.step]); })}>
                 Report drawing
-              </Button>
+              </Btn>
             )}
           </Sheet>
           {d.readings.map((r, i) => (
@@ -142,7 +142,7 @@ export function Verify({ id }: { id: string }) {
       <ul className="checks">
         {data.map((c, i) => <li key={i} data-ok={c.ok}><b>{c.ok ? "PASS" : "FAIL"}</b> {c.label}<small>{c.detail}</small></li>)}
       </ul>
-      <a href={`#/roll/${id}`}>Back to the roll</a>
+      <Btn tone="steel" href={`#/roll/${id}`}>Back to the roll</Btn>
     </section>
   );
 }

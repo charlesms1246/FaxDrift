@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import { useEffect, useRef, useState } from "react";
 import { CANVAS, type Stroke } from "../../../shared/src/strokes.ts";
 import { drawStroke, paint } from "./render.ts";
@@ -42,7 +42,7 @@ export function DrawingView({ strokes, label, replayable = false, autoplay = fal
   return (
     <figure className="drawing">
       <canvas ref={ref} width={CANVAS} height={CANVAS} role="img" aria-label={label} />
-      {replayable && <Button variant="outline" size="sm" onClick={() => setRun((r) => r + 1)}>▶ Replay</Button>}
+      {replayable && <Btn tone="steel" small onClick={() => setRun((r) => r + 1)}>▶ Replay</Btn>}
     </figure>
   );
 }

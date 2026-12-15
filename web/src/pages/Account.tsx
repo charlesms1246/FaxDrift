@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import { useState } from "react";
 import type { Live } from "../game/types.ts";
 import { Connect, money, Oops, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
@@ -10,18 +10,18 @@ function Wallet({ live }: { live: Live }) {
   const earned = useLoad(() => live.rewardEarned(), [], 15_000);
   if (stage) return <Wait stage={stage} />;
   return (
-    <section className="sheet panel">
+    <section className="sheet col">
       <h3>Private balance</h3>
       <p>{balance === null ? "Hidden. Only you can decrypt it." : money(balance)}</p>
-      <Button variant="outline" onClick={() => run(async (p) => setBalance(await live.balance(p)))}>Show my balance</Button>
-      <Button variant="outline" onClick={() => run(async (p) => { await live.faucet(p); setBalance(await live.balance(p)); })}>Get test cUSDT (you pay gas)</Button>
+      <Btn tone="steel" onClick={() => run(async (p) => setBalance(await live.balance(p)))}>Show my balance</Btn>
+      <Btn tone="steel" onClick={() => run(async (p) => { await live.faucet(p); setBalance(await live.balance(p)); })}>Get test cUSDT (you pay gas)</Btn>
       <h3>Rewards</h3>
       <p>Earned {money(earned.data ?? 0n)}{paid !== null && ` · reached you ${money(paid)}`}</p>
       <p><small>Payouts are sent automatically, within daily limits. What is not paid today stays owed.</small></p>
       {!!earned.data && (
         <>
-          <Button variant="outline" onClick={() => run(async (p) => setPaid(await live.rewardPaid(p)))}>Show what reached me</Button>
-          <Button variant="outline" size="sm" onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Not arrived? Claim it yourself (you pay gas)</Button>
+          <Btn tone="steel" onClick={() => run(async (p) => setPaid(await live.rewardPaid(p)))}>Show what reached me</Btn>
+          <Btn tone="steel" small onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Not arrived? Claim it yourself (you pay gas)</Btn>
         </>
       )}
       <Oops error={error} />
@@ -52,7 +52,7 @@ function Mine() {
         {session ? (
           <>
             <p>Play-only key {who(session.sessionKey, me)}, expires {new Date(session.expiry * 1000).toLocaleDateString()}.</p>
-            <Button variant="destructive" disabled={!!stage} onClick={() => run(async () => { await game.revokeSession(); location.hash = "#/"; })}>Revoke this key</Button>
+            <Btn tone="danger" disabled={!!stage} onClick={() => run(async () => { await game.revokeSession(); location.hash = "#/"; })}>Revoke this key</Btn>
           </>
         ) : <p>No play key on this device.</p>}
         <Oops error={error} />

@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "./kit.tsx";
 import { useState, type FormEvent } from "react";
 import { parseAmount } from "../game/amount.ts";
 import type { Address } from "../game/types.ts";
@@ -24,14 +24,14 @@ export function Tip({ to }: { to: string }) {
 
   if (stage) return <Wait stage={stage} />;
   return (
-    <div className="panel">
-      {!open && <Button variant="outline" size="sm" onClick={() => { setSent(null); setOpen(true); }}>Tip the author</Button>}
+    <div className="col">
+      {!open && <Btn tone="steel" small onClick={() => { setSent(null); setOpen(true); }}>Tip the author</Btn>}
       {open && (
-        <form className="panel" onSubmit={send}>
+        <form className="col" onSubmit={send}>
           <label>cUSDT<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <p><small>To <code>{to}</code> from your wallet; you pay the gas. That you tipped is public, the amount is not.</small></p>
-          <Button disabled={!units}>{units ? `Send ${money(units)}` : "Enter an amount"}</Button>
-          <Button variant="outline" type="button" onClick={() => setOpen(false)}>Cancel</Button>
+          <Btn disabled={!units}>{units ? `Send ${money(units)}` : "Enter an amount"}</Btn>
+          <Btn tone="steel" type="button" onClick={() => setOpen(false)}>Cancel</Btn>
         </form>
       )}
       {sent !== null && <p>Sent {money(sent)}.</p>}

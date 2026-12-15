@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "./kit.tsx";
 import { useMemo, useState } from "react";
 import { buildDictionary } from "../../../shared/src/dictionary.ts";
 import { matchWords } from "../game/search.ts";
@@ -28,13 +28,13 @@ function Ballot() {
   const off = !me || !data || !!action.stage;
 
   return (
-    <section className="sheet panel">
+    <section className="sheet col">
       <h3>Tomorrow's prompt</h3>
       <p>The top vote opens tomorrow's Daily Roll. One vote each; a new one replaces it.</p>
       {data?.rows.map((row) => (
         <p key={row.words.join()}>
           <strong>{spell(row.words)}</strong> · {row.votes} {row.votes === 1 ? "vote" : "votes"}{" "}
-          <Button variant="outline" size="sm" disabled={off} onClick={() => vote(row.words)}>Back it</Button>
+          <Btn tone="steel" small disabled={off} onClick={() => vote(row.words)}>Back it</Btn>
         </p>
       ))}
       {data && !data.rows.length && <p>No votes yet.</p>}
@@ -43,15 +43,15 @@ function Ballot() {
           <label>Find words<input value={query} maxLength={20} onChange={(e) => setQuery(e.target.value)} /></label>
           <div className="words">
             {matchWords(words, query, picked).map((id) => (
-              <Button variant="outline" key={id} onClick={() => setPicked([id])}>{words[id]}</Button>
+              <Btn tone="steel" key={id} onClick={() => setPicked([id])}>{words[id]}</Btn>
             ))}
           </div>
           {!!picked.length && (
             <p className="received">
-              {picked.map((id) => <Button key={id} variant="outline" size="sm" aria-label={`Remove ${words[id]}`} onClick={() => setPicked((p) => p.filter((x) => x !== id))}>{words[id]} ✕</Button>)}
+              {picked.map((id) => <Btn tone="steel" small key={id} aria-label={`Remove ${words[id]}`} onClick={() => setPicked((p) => p.filter((x) => x !== id))}>{words[id]} ✕</Btn>)}
             </p>
           )}
-          <Button disabled={off || !picked.length} onClick={() => vote(picked)}>Vote</Button>
+          <Btn disabled={off || !picked.length} onClick={() => vote(picked)}>Vote</Btn>
         </>
       ) : <p>Connect under Account to vote.</p>}
       <Oops error={action.error ?? error} />

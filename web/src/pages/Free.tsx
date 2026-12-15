@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { Badge } from "../components/ui/badge.tsx";
-import { Button } from "../components/ui/button.tsx";
+import { Btn, Panel, Plate } from "../ui/kit.tsx";
 import { practiceTurn } from "../game/practice-sets.ts";
 import type { Turn } from "../game/types.ts";
 import { TurnView } from "../ui/TurnView.tsx";
@@ -12,6 +11,10 @@ const SWIPE = 110;
 const NO_SWIPE = ".pad canvas,button,input,textarea,a,label";
 
 /** The top card: swipe it away or press Skip. */
+const SkipButton = ({ onSkip }: { onSkip: (side: number) => void }) => (
+  <Btn tone="steel" className="t-skip" onClick={() => onSkip(-1)}><X aria-hidden="true" />Skip</Btn>
+);
+
 function Swipe({ turnKey, gone, onSkip, children }: { turnKey: string; gone: number; onSkip: (side: number) => void; children: ReactNode }) {
   const start = useRef<number | null>(null);
   const [drag, setDrag] = useState(0);
@@ -34,10 +37,6 @@ function Swipe({ turnKey, gone, onSkip, children }: { turnKey: string; gone: num
         onPointerDown={down} onPointerMove={(e) => { if (start.current !== null) setDrag(e.clientX - start.current); }}
         onPointerUp={release} onPointerCancel={release}>
         {children}
-      </div>
-      <div className="skip-row">
-        <Button variant="outline" size="lg" onClick={() => onSkip(-1)}><X aria-hidden="true" />Skip</Button>
-        <span>or swipe the card</span>
       </div>
     </div>
   );
@@ -65,11 +64,11 @@ function Stack({ pool }: { pool: string }) {
   useEffect(() => { void next(); }, []);
 
   if (stage && !gone) return <Wait stage={stage} />;
-  if (!turn) return <div className="center"><Oops error={error} /><Button onClick={() => { game.askAgain?.(); void next(); }}>Try the line again</Button></div>;
+  if (!turn) return <div className="center"><Oops error={error} /><Btn onClick={() => { game.askAgain?.(); void next(); }}>Try the line again</Btn></div>;
   return (
     <>
       <Swipe turnKey={`${turn.chainId}:${turn.step}`} gone={gone} onSkip={skip}>
-        <TurnView turn={turn} onDone={() => setTimeout(next, 0)} onSkip={() => skip()} />
+        <TurnView turn={turn} onDone={() => setTimeout(next, 0)} onSkip={() => skip()} skip={<SkipButton onSkip={skip} />} note="Swipe the card or press Skip to pass." />
       </Swipe>
       <Oops error={error} />
     </>
@@ -97,24 +96,19 @@ function Preview({ onPlayer }: { onPlayer: () => void }) {
   if (stage) return <Wait stage={stage} />;
   return (
     <>
-      <div className="play-head">
-        <Badge variant="secondary">Practice cards</Badge>
-        <span>Connect to send pages other players receive.</span>
-        <Button size="sm" onClick={connect}>Connect wallet</Button>
-      </div>
       <Oops error={error} />
       {asked ? (
-        <section className="sheet cover-sheet">
-          <h1>That is one page sent.</h1>
+        <Panel className="cover-sheet">
+          <Plate as="h1">That is one page sent</Plate>
           <p>It was a practice card. Connect to take live turns: you sign once for a play-only key and pay no gas.</p>
           <div className="cta">
-            <Button size="lg" onClick={connect}>Connect wallet</Button>
-            <Button size="lg" variant="outline" onClick={() => setAsked(false)}>Keep practising</Button>
+            <Btn onClick={connect}>Connect wallet</Btn>
+            <Btn tone="steel" onClick={() => setAsked(false)}>Keep practising</Btn>
           </div>
-        </section>
+        </Panel>
       ) : (
         <Swipe turnKey={turn.chainId} gone={gone} onSkip={skip}>
-          <TurnView turn={turn} sender={NOWHERE} onSkip={() => skip()} onDone={() => { setCard((n) => n + 1); setAsked(true); }} />
+          <TurnView turn={turn} sender={NOWHERE} onSkip={() => skip()} skip={<SkipButton onSkip={skip} />} note="Practice cards: connect to send pages other players receive." onDone={() => { setCard((n) => n + 1); setAsked(true); }} />
         </Swipe>
       )}
     </>

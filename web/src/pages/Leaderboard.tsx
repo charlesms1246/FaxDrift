@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import { useState } from "react";
 import { Oops, useGame, useLoad, Wait, who, useUnlocked } from "../ui/shared.tsx";
 
@@ -19,8 +19,8 @@ function Ranks() {
     <section className="sheet">
       <h1>Leaderboard</h1>
       <div className="awards">
-        <Button variant="outline" aria-pressed={season === "current"} onClick={() => setSeason("current")}>This week</Button>
-        <Button variant="outline" aria-pressed={season === "all"} onClick={() => setSeason("all")}>All time</Button>
+        <Btn tone="steel" aria-pressed={season === "current"} onClick={() => setSeason("current")}>This week</Btn>
+        <Btn tone="steel" aria-pressed={season === "all"} onClick={() => setSeason("all")}>All time</Btn>
       </div>
       {!data && !error && <Wait stage="Tallying the rolls" />}
       {data && !data.rows.length && <p>No points yet this time.</p>}

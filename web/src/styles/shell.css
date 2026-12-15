@@ -1,0 +1,76 @@
+/* The cabinet. Phone first: header on top, content, steel buttons along the bottom. */
+.cabinet {
+  min-height: 100dvh; display: flex; flex-direction: column; gap: .75rem; padding: .9rem .75rem 6.4rem;
+  border: 4px solid var(--pink); outline: 4px solid var(--orange); outline-offset: -12px;
+  box-shadow: inset 0 0 0 3px #0a0f14;
+}
+.topbar { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; position: relative; border-radius: 10px; border: 2px solid #0a0f14;
+  background: var(--grain), linear-gradient(180deg, #3b4a5c, #28333f); box-shadow: inset 0 2px 0 #7b8ea4, inset 0 -3px 0 #141a21, 0 4px 0 #080b0f; }
+.topbar .wordmark { margin-right: auto; }
+.topbar .wm-text { font-size: 1.4rem; white-space: nowrap; }
+.topbar .glyph { width: 1.9rem; }
+.topbar { gap: .4rem; padding-inline: .55rem; }
+.fhe { display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .6rem; border-radius: 6px; font: 400 .9rem var(--font-mono); text-transform: uppercase; color: var(--ink-dim); background: var(--screen); box-shadow: inset 0 2px 6px rgb(0 0 0 / .8); }
+.fhe svg { width: 1.1rem; height: 1.1rem; }
+.fhe.on { color: var(--green); background: #07261a; box-shadow: inset 0 2px 6px rgb(0 0 0 / .8), 0 0 0 1px #1a7a4a; }
+.topbar .btn { min-height: 2.75rem; padding-inline: .6rem; font-size: .95rem; letter-spacing: .03em; margin-bottom: 5px; }
+.topbar .btn svg { display: none; }
+
+.rail { display: contents; }
+.rail nav .plate { display: none; }
+nav ul { list-style: none; padding: 0; }
+.rail nav { position: fixed; z-index: 5; inset: auto 0 0 0; padding: .55rem .6rem calc(.55rem + env(safe-area-inset-bottom)); background: var(--grain), linear-gradient(180deg, #2e3a48, #1c242e); border-top: 3px solid #0a0f14; box-shadow: 0 -3px 0 var(--steel-4), 0 -10px 20px rgb(0 0 0 / .4); }
+.cmd { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; padding: 0; background: none; border: 0; box-shadow: none; }
+.tab {
+  display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.9rem; padding: .3rem .4rem; border-radius: 7px; text-decoration: none;
+  font: 700 1rem var(--font-ui); text-transform: uppercase; letter-spacing: .06em; color: #f4f8fc; border: 2px solid #0b1016;
+  background: linear-gradient(180deg, #5a6c82, #445368 50%, #35414f); box-shadow: inset 0 2px 0 rgb(255 255 255 / .3), 0 3px 0 #0b1016;
+}
+.tab svg { width: 1.2rem; height: 1.2rem; }
+.tab[aria-current="page"] { color: #ffd27a; background: linear-gradient(180deg, #7a4a0a, #4a2c08); border-color: var(--amber); box-shadow: inset 0 3px 8px rgb(0 0 0 / .5), 0 0 10px rgb(255 177 43 / .45); }
+.tab:hover:not([aria-current="page"]) { color: #fff; filter: brightness(1.12); }
+@media (max-width: 26rem) { .tab { flex-direction: column; gap: .1rem; font-size: .85rem; min-height: 3.2rem; } }
+
+.status { display: none; }
+
+main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem; width: 100%; max-width: 46rem; margin-inline: auto; }
+main > * { min-width: 0; }
+main > .deck, main > .roll, main > .roll-head, main > .rolls, main > .events { max-width: none; }
+
+.base { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: .25rem .5rem; color: var(--ink-dim); font-size: .85rem; text-align: center; }
+.base .wordmark { display: none; }
+
+/* Desktop: command rail, the page, the base line. */
+@media (min-width: 70rem) {
+  .cabinet {
+    display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 1rem 1.1rem; padding: 1.25rem 1.6rem 1rem;
+    outline-offset: -14px;
+  }
+  .topbar { display: none; }
+  .rail { display: flex; flex-direction: column; gap: 1rem; position: sticky; top: 1.5rem; align-self: start; max-height: calc(100dvh - 3rem); grid-row: 1; }
+  .rail nav { position: static; padding: 1.3rem 1rem 1rem; display: flex; flex-direction: column; gap: .7rem; border: 2px solid #0a0f14; border-radius: 10px; flex: 1;
+    box-shadow: inset 0 2px 0 #7b8ea4, inset 0 -3px 0 #141a21, 0 4px 0 #080b0f; }
+  .rail nav .plate { display: block; }
+  .cmd { display: flex; flex-direction: column; gap: .2rem; padding: .7rem .6rem; background: linear-gradient(180deg, #04101a, var(--screen-2)); border: 2px solid #0a1117; box-shadow: inset 0 4px 12px rgb(0 0 0 / .8), 0 1px 0 var(--steel-4); border-radius: 8px; flex: 1; min-height: 12rem; }
+  .tab { justify-content: flex-start; gap: .6rem; min-height: 3rem; padding: .35rem .9rem; font-size: 1.3rem; background: none; border: 2px solid transparent; box-shadow: none; color: var(--ink); text-shadow: none; }
+  .tab svg { width: 1rem; height: 1rem; opacity: 0; }
+  .tab:hover:not([aria-current="page"]) { background: rgb(255 255 255 / .06); filter: none; }
+  .tab[aria-current="page"] { background: linear-gradient(180deg, #5a3708, #3d2506); border-color: var(--amber); box-shadow: 0 0 12px rgb(255 177 43 / .35), inset 0 0 8px rgb(255 177 43 / .2); }
+  .tab[aria-current="page"] svg { opacity: 1; fill: currentColor; }
+  .status { display: flex; padding: 1.3rem 1rem 1rem; gap: .6rem; }
+  main { grid-column: 2; grid-row: 1; max-width: none; align-self: start; }
+  main > :not(.deck):not(.stack) { max-width: 52rem; margin-inline: auto; width: 100%; }
+  .base { grid-column: 1 / -1; grid-row: 2; flex-direction: row; justify-content: space-between; align-items: center; padding: .5rem .5rem 0; text-align: left; }
+  .base .disclaimer { max-width: 15.5rem; font-size: .9rem; }
+  .base .wordmark { display: inline-flex; }
+}
+
+.readout { display: flex; flex-direction: column; gap: .4rem; padding: .7rem .8rem; }
+.readout p { margin: 0; }
+.readout .kind { font: 700 1.2rem var(--font-ui); text-transform: uppercase; letter-spacing: .04em; color: #fff; }
+.readout .seal { display: flex; align-items: center; gap: .4rem; padding-top: .4rem; border-top: 1px solid #1d3b48; font: 600 1.1rem var(--font-ui); text-transform: uppercase; color: var(--ink-dim); }
+.readout .seal svg { width: 1.3rem; height: 1.3rem; }
+.readout .seal[data-on="true"] { color: #fff; } .readout .seal[data-on="true"] b, .readout .seal[data-on="true"] svg { color: var(--green); }
+.readout .note { font-size: .9rem; color: var(--ink-dim); line-height: 1.35; padding-top: .4rem; border-top: 1px solid #1d3b48; }
+.status .oops { font-size: .85rem; }
+.status .btn { font-size: 1.05rem; letter-spacing: .03em; padding-inline: .5rem; }

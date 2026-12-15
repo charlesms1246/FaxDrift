@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import type { Room } from "../game/types.ts";
 import { useEffect, useRef, useState } from "react";
 import { decodeFilters, remember } from "../game/dictionaries.ts";
@@ -33,7 +33,7 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
 
   const retry = () => { game.askAgain?.(); state.reload(); };
   const failed = state.error && (
-    <><Oops error={state.error} /><Button variant="outline" onClick={retry}>Try again</Button></>
+    <><Oops error={state.error} /><Btn tone="steel" onClick={retry}>Try again</Btn></>
   );
   if (!state.data) return failed || <Wait stage="Finding the room" />;
   const { room, turn, status, staked, model } = state.data;
@@ -52,12 +52,12 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
       {status && !status.active && <PayPanel id={id} status={status} host={room.creator === me} onDone={state.reload} />}
       {staked && <StakePanel id={id} secret={secret} room={room} onDone={state.reload} />}
       {!staked && status?.active !== false && room.mySeat === null && !room.started && (
-        <Button onClick={() => run(async (p) => { await game.joinRoom(id, secret, p); state.reload(); })}>Take a seat</Button>
+        <Btn onClick={() => run(async (p) => { await game.joinRoom(id, secret, p); state.reload(); })}>Take a seat</Btn>
       )}
       {!room.started && (
-        <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true))}>
+        <Btn tone="steel" small onClick={() => navigator.clipboard.writeText(location.href).then(() => setCopied(true))}>
           {copied ? "Invite copied" : "Copy invite link"}
-        </Button>
+        </Btn>
       )}
       {turn && <TurnView key={`${turn.chainId}:${turn.step}`} turn={turn} onDone={state.reload} />}
       {room.started && !room.finished && !turn && (
@@ -66,9 +66,9 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
           {Date.now() > room.deadline && game.live && <p>Time is up. The house moves the round on by itself.</p>}
           {/* On the live line the keeper does this, so the wallet is only offered once it is clearly late. */}
           {Date.now() > room.deadline + (game.live ? KEEPER_GRACE_MS : 0) && (
-            <Button variant="outline" size={game.live ? "sm" : "default"} onClick={() => run(async () => { await game.advance(id); state.reload(); })}>
+            <Btn tone="steel" small={!!game.live} onClick={() => run(async () => { await game.advance(id); state.reload(); })}>
               {game.live ? "Move it on yourself (you pay gas)" : "Deadline passed: move on"}
-            </Button>
+            </Btn>
           )}
         </>
       )}
@@ -77,7 +77,7 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
           <p>The roll has printed.</p>
           {room.teamScores && <p className="received">Team A {room.teamScores[0]} : {room.teamScores[1]} Team B</p>}
           {room.teamScores && <p><small>Relay points; they appear once the chains are scored.</small></p>}
-          {room.chainIds.map((c, i) => <Button key={c} variant="outline" asChild><a href={`#/roll/${c}`}>Chain {i + 1}</a></Button>)}
+          {room.chainIds.map((c, i) => <Btn tone="steel" key={c} href={`#/roll/${c}`}>Chain {i + 1}</Btn>)}
         </div>
       )}
       {failed}

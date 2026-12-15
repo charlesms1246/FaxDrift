@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/button.tsx";
+import { Btn } from "../ui/kit.tsx";
 import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
 import { PLAYER_SECS } from "../game/clock.ts";
@@ -96,7 +96,7 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
       <label>Your own words (comma separated; letters only, travels in the invite link)
         <textarea value={custom} maxLength={8000} onChange={(e) => setCustom(e.target.value)} />
       </label>
-      <Button disabled={badCode}>Create room</Button>
+      <Btn disabled={badCode}>Create room</Btn>
       <Oops error={error} />
       <Locked feature="paidRooms" title="More than 5 rooms a day"
         open={<p>Five rooms per UTC day are free. After that your wallet pays the host fee in cUSDT before the room opens.</p>}>
