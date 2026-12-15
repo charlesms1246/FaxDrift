@@ -30,8 +30,8 @@ small, .warn { color: var(--dim); font-size: 13px; }
 .seg button[aria-pressed="true"] { background: var(--pink); border-color: var(--pink); color: #fff; }
 
 .seats { justify-items: center; text-align: center; }
-.seats ol { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; width: 100%; max-width: 340px; }
-.seats li { aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; font-weight: 700; border: 2px dashed var(--line); color: #fff; }
+.seats ol { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; max-width: 340px; }
+.seats li { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; border: 2px dashed var(--line); color: #fff; }
 .seats li[data-taken="true"] { background: var(--card-2); border: 2px solid var(--dim); }
 .seats li[data-me="true"] { background: var(--pink); border-color: var(--pink); }
 
@@ -63,3 +63,5 @@ thead th { color: var(--dim); font-size: 12px; }
 .keylist { display: grid; gap: 8px; }
 .keylist div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .keylist dt { display: flex; gap: 4px; flex: none; } .keylist dd { color: var(--dim); text-align: right; font-size: 14px; }
+
+main > .btn { align-self: center; }
