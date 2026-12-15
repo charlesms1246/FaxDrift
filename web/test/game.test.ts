@@ -10,7 +10,7 @@ const settings = { seats: 4, drawSecs: 90, readSecs: 45, botsAllowed: true, dict
 
 async function play(game: FakeGame, turn: Turn) {
   if (turn.kind === "draw") await game.submitDrawing(turn, doodle(7), quiet);
-  else await game.submitWords(turn, turn.card.slice(0, 2), quiet);
+  else await game.submitWords(turn, turn.card.slice(0, 1), quiet);
 }
 
 describe("effort check", () => {
@@ -41,6 +41,20 @@ describe("practice game", () => {
     const room = await game.room(id);
     expect(room.finished).toBe(true);
     expect((await game.print(room.chainIds[0]!)).drawings).toHaveLength(2);
+  });
+
+  it("keeps Free join alternating a drawing to guess and a word to draw, however many are skipped", async () => {
+    const game = new FakeGame(0);
+    await game.connect();
+    const kinds: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const turn = await game.takeTurn("0", quiet);
+      kinds.push(turn.kind);
+      if (turn.kind === "read") expect(turn.strokes.length).toBeGreaterThan(0);
+      if (i % 3 === 0) await play(game, turn);
+      else await game.skipTurn(turn);
+    }
+    expect(kinds).toEqual(Array.from({ length: 40 }, (_, i) => (i % 2 ? "draw" : "read")));
   });
 
   it("never hands a player a chain twice and keeps a held turn", async () => {

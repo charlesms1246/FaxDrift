@@ -35,6 +35,8 @@ export class FakeGame implements Game {
   readonly mode = "practice" as const;
   readonly live = null;
   private me: Address | null = null;
+  /** Free join cards handed out, so a drawing to guess and a word to draw take turns. */
+  private dealt = 0;
   /** Loaded with the first Lossy Fax room. */
   private codec: Awaited<ReturnType<typeof lossyCodec>> | null = null;
   private rooms: FakeRoom[] = [];
@@ -45,11 +47,6 @@ export class FakeGame implements Game {
   constructor(private readonly delayMs = 700) {
     const dictHash = buildDictionary().hash;
     for (let i = 0; i < 2; i++) this.playOut(this.newChain(dictHash, 5, BOT(1), null));
-    // Pending pages of every parity, so Free join always has something to hand out.
-    for (let i = 0; i < 4; i++) {
-      const chain = this.newChain(dictHash, 5, BOT(2 + i), "0");
-      for (let k = 0; k <= i % 3; k++) this.botStep(chain);
-    }
   }
 
   player() { return this.me; }
@@ -119,9 +116,14 @@ export class FakeGame implements Game {
     const now = Date.now();
     let chain = this.chains.find((c) => c.pool === poolId && c.hold?.player === me && c.hold.until > now);
     if (!chain) {
+      const free = poolId === "0";
+      const guess = this.dealt % 2 === 0;
       chain = this.chains.find((c) =>
-        c.pool === poolId && c.step < c.length && !c.touched.has(me) && !(c.hold && c.hold.until > now));
-      chain ??= this.newChain(buildDictionary().hash, 5, me, poolId);
+        c.pool === poolId && c.step < c.length && !c.touched.has(me) && !(c.hold && c.hold.until > now)
+        && (!free || (c.step % 2 === 0) === guess));
+      // Free join never runs out: bots play a chain up to the page that is wanted.
+      chain ??= free ? this.pending(guess ? 2 : 1) : this.newChain(buildDictionary().hash, 5, me, poolId);
+      if (free) this.dealt++;
       chain.hold = { player: me, until: now + HOLD_MS };
       chain.touched.add(me);
     }
@@ -134,7 +136,7 @@ export class FakeGame implements Game {
 
   async submitWords(turn: Turn, ids: number[], progress: (s: string) => void) {
     const chain = this.owned(turn);
-    if (ids.length < 1 || ids.length > 3) throw new Error("Pick 1 to 3 words");
+    if (ids.length !== 1) throw new Error("Pick one word");
     progress("Encrypting your picks");
     await this.wait();
     this.writeWords(chain, this.need(), ids);
@@ -150,7 +152,12 @@ export class FakeGame implements Game {
     this.settle(chain);
   }
 
-  async prints() { return this.chains.filter((c) => c.printed).map((c) => this.snapshot(c)).reverse(); }
+  async covers() {
+    return this.chains.filter((c) => c.printed).map((c) => this.snapshot(c)).reverse().map((c) => {
+      const first = c.drawings.find((d) => d.strokes || d.code);
+      return { id: c.id, dictHash: c.dictHash, prompt: c.promptWords, ending: c.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [], strokes: first?.strokes ?? null, code: first?.code };
+    });
+  }
   async print(chainId: string) {
     const chain = this.chain(chainId);
     if (!chain.printed) throw new Error("This roll has not printed yet");
@@ -221,6 +228,12 @@ export class FakeGame implements Game {
     return chain;
   }
 
+  private pending(steps: number) {
+    const chain = this.newChain(buildDictionary().hash, 5, BOT(2 + rand(8)), "0");
+    for (let k = 0; k < steps; k++) this.botStep(chain);
+    return chain;
+  }
+
   private turnFor(chain: Chain, deadline: number): Turn {
     const base = { chainId: chain.id, step: chain.step, deadline, dictHash: chain.dictHash };
     if (chain.step === 0) return { ...base, kind: "prompt", card: [...chain.promptCard] };
@@ -255,11 +268,11 @@ export class FakeGame implements Game {
 
   private botStep(chain: Chain) {
     const bot = BOT((chain.step % 11) + 1);
-    if (chain.step === 0) this.writeWords(chain, chain.starter, chain.promptCard.slice(0, 2));
+    if (chain.step === 0) this.writeWords(chain, chain.starter, chain.promptCard.slice(0, 1));
     else if (chain.step % 2 === 1) this.writeDrawing(chain, bot, doodle(rand(2 ** 31) + 1));
     else {
       const card = chain.drawings[chain.drawings.length - 1]!.card;
-      this.writeWords(chain, bot, shuffle([...card]).slice(0, 1 + rand(3)));
+      this.writeWords(chain, bot, shuffle([...card]).slice(0, 1));
     }
     if (chain.step >= chain.length) chain.printed = true;
   }
@@ -281,7 +294,7 @@ export class FakeGame implements Game {
     } else if (chain.step >= chain.length) {
       const last = chain.drawings[chain.drawings.length - 1];
       // Extra readers of the final drawing, so rarity points have something to measure.
-      while (last && last.readings.length < 3) last.readings.push({ player: BOT(9 + last.readings.length), words: shuffle([...last.card]).slice(0, 2) });
+      while (last && last.readings.length < 3) last.readings.push({ player: BOT(9 + last.readings.length), words: shuffle([...last.card]).slice(0, 1) });
       chain.printed = true;
     }
   }

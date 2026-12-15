@@ -16,6 +16,7 @@ import { sealedInCalldata } from "./calldata.ts";
 
 const LOG_RANGE = 9_000n;
 const LOG_CHUNKS = 40;
+const LOG_PARALLEL = 5;
 
 /** Test networks only. */
 const NETWORKS = {
@@ -52,25 +53,34 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
   }
   if (pinned && getAddress(pinned) !== getAddress(claimed)) throw new Error("The relayer points at an unexpected contract");
   const contract = getAddress(claimed);
-  const publicClient = createPublicClient({ chain: network.viem, transport: http(rpcUrl) }) as PublicClient;
+  // Reads made in the same tick travel as one call where the chain has Multicall3; a local node does not.
+  const publicClient = createPublicClient({
+    chain: network.viem, transport: http(rpcUrl),
+    ...(network.viem.id === sepolia.id ? { batch: { multicall: true } } : {}),
+  }) as PublicClient;
 
   // The built-in preset for a local chain carries the wrong gateway-side addresses.
-  const fheChain = network.viem.id === foundry.id ? await localFheChain(publicClient as never, hardhat) : network.fhe;
+  const fheChain = network.viem.id === foundry.id ? await localFheChain(publicClient as never, { ...hardhat, network: rpcUrl! }) : network.fhe;
 
   const relayerAddress = async () => {
     const now = await api.config().catch(() => null);
     return typeof now?.relayer === "string" && isAddress(now.relayer) ? getAddress(now.relayer) : null;
   };
 
-  /** Public RPCs limit log ranges, so walk back from the head until `pick` finds something. */
+  /** Public RPCs limit log ranges, so walk back from the head, a few windows at a time, until `pick` finds something. */
   async function searchBack<T>(pick: (logs: Log[]) => T | null): Promise<T | null> {
     let to = await publicClient.getBlockNumber();
-    for (let i = 0; i < LOG_CHUNKS && to >= deployBlock; i++) {
-      const from = to - deployBlock > LOG_RANGE ? to - LOG_RANGE : deployBlock;
-      const found = pick(await publicClient.getLogs({ address: contract, fromBlock: from, toBlock: to }));
-      if (found !== null) return found;
-      if (from === deployBlock) break;
-      to = from - 1n;
+    for (let asked = 0; asked < LOG_CHUNKS && to >= deployBlock;) {
+      const windows: { from: bigint; to: bigint }[] = [];
+      while (windows.length < LOG_PARALLEL && asked < LOG_CHUNKS && to >= deployBlock) {
+        const from = to - deployBlock > LOG_RANGE ? to - LOG_RANGE : deployBlock;
+        windows.push({ from, to });
+        asked++;
+        to = from - 1n;
+      }
+      const logs = await Promise.all(windows.map((w) => publicClient.getLogs({ address: contract, fromBlock: w.from, toBlock: w.to })));
+      // Newest window first, as a one-by-one walk would find it.
+      for (const found of logs.map(pick)) if (found !== null) return found;
     }
     return null;
   }
@@ -85,13 +95,37 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
   // Without a wallet the SDK can still do public decryption, which is all the Verify page needs.
   let sdk = sdkFor(createWalletClient({ chain: network.viem, transport: http(rpcUrl) }));
 
+  const permitted = async (from: Hex): Promise<Hex[]> => {
+    const reward = await publicClient.readContract({ address: contract, abi: gameAbi, functionName: "reward" }).catch(() => null);
+    const token = Array.isArray(reward) ? String(reward[0]) : "";
+    const known = isAddress(token) && !/^0x0{40}$/.test(token) ? [contract, token] : [contract];
+    return [...new Set([from, ...known].map((a) => getAddress(a)))];
+  };
+
+  let granting: Promise<void> | null = null;
+  let declined = false;
+  /**
+   * One signature covers the game and its token, and the SDK keeps it across reloads. Screens poll, so
+   * a declined signature is remembered until the player asks again, not put back in front of them.
+   */
+  const permit = async (from: Hex) => {
+    if (await sdk.permits.hasPermit([from])) return;
+    if (declined) throw new Error("Your page stays sealed until you sign. Press Try again");
+    granting ??= permitted(from)
+      .then((contracts) => sdk.permits.grantPermit(contracts))
+      .catch((error: unknown) => { declined = true; throw error; })
+      .finally(() => { granting = null; });
+    await granting;
+  };
+
   const fhe: Fhe = {
+    askAgain() { declined = false; },
     async encrypt(values, user, to = contract) {
       const out = await sdk.encrypt({ values, contractAddress: to, userAddress: user });
       return { handles: [...out.encryptedValues] as Hex[], inputProof: out.inputProof };
     },
     async userDecrypt(handles, from = contract) {
-      if (!(await sdk.permits.hasPermit([from]))) await sdk.permits.grantPermit([from]);
+      await permit(from);
       const out = await sdk.decryption.decryptValues(handles.map((h) => ({ encryptedValue: h, contractAddress: from })));
       return handles.map((h) => toBig(out[h]));
     },
@@ -99,6 +133,19 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
       const out = await sdk.decryption.decryptPublicValues(handles);
       return { values: handles.map((h) => toBig(out.clearValues[h])), encoded: out.abiEncodedClearValues, proof: out.decryptionProof };
     },
+  };
+
+  fhe.keptDecrypt = async (handles) => {
+    try {
+      const { cleartexts, proof } = await api.reveals(handles);
+      if (cleartexts.length !== 2 + 64 * handles.length) return null;
+      // The relayer is not trusted: its answer counts only with the KMS's signature over these very handles.
+      if (!(await deps.verifyKms(handles, cleartexts, proof))) return null;
+      const values = handles.map((_, i) => BigInt(`0x${cleartexts.slice(2 + 64 * i, 66 + 64 * i)}`));
+      return { values, encoded: cleartexts, proof };
+    } catch {
+      return null;
+    }
   };
 
   const injected = async () => {
@@ -139,7 +186,21 @@ export async function connectChain({ relayerUrl, contract: pinned, deployBlock =
     };
   };
 
+  const silentAccount = async () => {
+    if (import.meta.env.DEV && network.viem.id === foundry.id) {
+      const key = sessionStorage.getItem("faxdrift:burner") as Hex | null;
+      return key ? privateKeyToAccount(key).address : null;
+    }
+    const ethereum = (window as { ethereum?: EIP1193Provider }).ethereum;
+    if (!ethereum) return null;
+    const [account] = await ethereum.request({ method: "eth_accounts" });
+    // Switching networks would prompt, so a wallet on another one waits for Connect.
+    const chain = await ethereum.request({ method: "eth_chainId" });
+    return account && Number(chain) === network.viem.id ? getAddress(account) : null;
+  };
+
   const deps: ChainDeps = {
+    silentAccount,
     chainId: network.viem.id, contract, api, fhe, connectWallet, storage: localStorage,
     read: (functionName, args = []) => publicClient.readContract({ address: contract, abi: gameAbi, functionName, args } as never),
     chainTime: async () => Number((await publicClient.getBlock()).timestamp),

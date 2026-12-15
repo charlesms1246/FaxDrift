@@ -73,6 +73,16 @@ export interface PrintedChain {
   drawings: PrintedDrawing[];
 }
 
+/** What a gallery card shows of a printed roll. */
+export interface Cover {
+  id: string;
+  dictHash: Address;
+  prompt: number[];
+  ending: number[];
+  strokes: Stroke[] | null;
+  code?: bigint[];
+}
+
 export interface Check { label: string; ok: boolean; detail: string }
 export type Tally = Record<Award, Record<string, number>>;
 export type Progress = (stage: string) => void;
@@ -93,7 +103,6 @@ export interface Board { season: number | "all"; current: number; rows: Standing
 export interface PlayerStats { allTime: Standing; season: Standing; streak: number }
 export interface CommunityRoom { id: string; creator: string; seats: number; joined: number; finished: boolean }
 export interface PromptRow { words: number[]; votes: number }
-export interface LinkRequest { id: string; sessionKey: Address; expiry: number }
 
 /** Features that need the chain and the relayer; absent on the practice line. */
 export interface Live {
@@ -132,11 +141,6 @@ export interface Live {
   leaderboard(season: "current" | "all"): Promise<Board>;
   playerStats(player: Address): Promise<PlayerStats>;
 
-  /** Looks up a device's one-time code. Nothing is granted until authorizeLink is signed. */
-  claimLink(code: string): Promise<LinkRequest>;
-  authorizeLink(request: LinkRequest, progress: Progress): Promise<void>;
-  linkedKeys(): LinkRequest[];
-  revokeLink(sessionKey: Address, progress: Progress): Promise<void>;
 }
 
 /** Everything the screens know about the game. Backed by the chain, or by an in-memory fake. */
@@ -146,13 +150,16 @@ export interface Game {
   player(): Address | null;
   connect(progress: Progress): Promise<Address>;
   session(): Session | null;
+  /** After a declined signature, the player asked to be prompted once more. */
+  askAgain?(): void;
   revokeSession(): Promise<void>;
 
   createRoom(settings: RoomSettings, progress: Progress): Promise<string>;
   joinRoom(roomId: string, inviteSecret: string, progress: Progress): Promise<void>;
   room(roomId: string): Promise<Room>;
   /** The page waiting for this player, or null while others are still working. */
-  roomTurn(roomId: string): Promise<Turn | null>;
+  /** `known` spares reading the room again when the caller has just done so. */
+  roomTurn(roomId: string, known?: Room): Promise<Turn | null>;
   advance(roomId: string): Promise<void>;
 
   /** Looks at the player's held page first, so a reload never costs a turn. */
@@ -161,7 +168,8 @@ export interface Game {
   submitWords(turn: Turn, ids: number[], progress: Progress): Promise<void>;
   submitDrawing(turn: Turn, strokes: Stroke[], progress: Progress): Promise<void>;
 
-  prints(): Promise<PrintedChain[]>;
+  /** The newest printed rolls, newest first; `partial` hears about them as they open. */
+  covers(partial?: (covers: Cover[]) => void): Promise<Cover[]>;
   print(chainId: string): Promise<PrintedChain>;
   verify(chainId: string): Promise<Check[]>;
   score(player: Address): Promise<{ relay: number; rarity: number }>;

@@ -18,12 +18,18 @@ describe("streak", () => {
   });
 });
 
-function world(activates: boolean, keeperWins = false) {
+function world(activates: boolean, keeperWins = false, keeperArrives?: () => boolean) {
   const calls: string[] = [];
   let paid = zero, active = false, operator = false;
   const deps = {
+    keeperWaitMs: keeperArrives ? 100 : 0, pollMs: 0,
     chainId: 31337, contract: game,
-    read: async (fn: string) => (fn === "reward" ? [token, 1n, 1n] : [active, false, 5n, paid]),
+    read: async (fn: string) => {
+      if (fn === "reward") return [token, 1n, 1n];
+      // The keeper resolves the payment after the first look at it.
+      if (keeperArrives && paid !== zero && keeperArrives()) { paid = zero; active = activates; }
+      return [active, false, 5n, paid];
+    },
     readAt: async () => operator,
     fhe: { publicDecrypt: async () => ({ values: [1n], encoded: "0x01", proof: "0x02" }) },
   } as unknown as ChainDeps;
@@ -52,6 +58,12 @@ describe("paid rooms", () => {
   it("succeeds when the keeper activated first", async () => {
     const { live } = world(true, true);
     await expect(live.payRoom("1", () => {})).resolves.toBeUndefined();
+  });
+  it("leaves the wallet alone when the keeper activates while it waits", async () => {
+    let asked = 0;
+    const { live, calls } = world(true, false, () => ++asked > 1);
+    await live.payRoom("1", () => {});
+    expect(calls).toEqual(["setOperator", "payRoom"]);
   });
   it("says so when no tokens moved", async () => {
     const { live } = world(false);

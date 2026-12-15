@@ -1,22 +1,52 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
-import { FakeGame } from "../game/fake.ts";
+import { practiceTurn } from "../game/practice-sets.ts";
 import type { Turn } from "../game/types.ts";
 import { TurnView } from "../ui/TurnView.tsx";
-import { Connect, GameContext, Oops, useAction, useGame, Wait } from "../ui/shared.tsx";
+import { Connect, Oops, useAction, useGame, Wait } from "../ui/shared.tsx";
 
 const SWIPE = 110;
 /** A drag that starts on one of these is drawing or tapping, never a swipe. */
-const NO_SWIPE = "canvas,button,input,textarea,a,label";
+const NO_SWIPE = ".pad canvas,button,input,textarea,a,label";
 
-function Stack({ pool, onSent }: { pool: string; onSent?: () => void }) {
+/** The top card: swipe it away or press Skip. */
+function Swipe({ turnKey, gone, onSkip, children }: { turnKey: string; gone: number; onSkip: (side: number) => void; children: ReactNode }) {
+  const start = useRef<number | null>(null);
+  const [drag, setDrag] = useState(0);
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest(NO_SWIPE)) return;
+    start.current = e.clientX;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const release = (e: PointerEvent) => {
+    const moved = start.current === null ? 0 : e.clientX - start.current;
+    start.current = null;
+    setDrag(0);
+    if (Math.abs(moved) > SWIPE) onSkip(Math.sign(moved));
+  };
+  const x = gone ? gone * window.innerWidth : drag;
+  return (
+    <div className="stack">
+      <div key={turnKey} className={start.current === null ? "swipe settle" : "swipe"}
+        style={{ transform: `translateX(${x}px) rotate(${x / 45}deg)`, opacity: gone ? 0 : 1 }}
+        onPointerDown={down} onPointerMove={(e) => { if (start.current !== null) setDrag(e.clientX - start.current); }}
+        onPointerUp={release} onPointerCancel={release}>
+        {children}
+      </div>
+      <div className="skip-row">
+        <Button variant="outline" size="lg" onClick={() => onSkip(-1)}><X aria-hidden="true" />Skip</Button>
+        <span>or swipe the card</span>
+      </div>
+    </div>
+  );
+}
+
+function Stack({ pool }: { pool: string }) {
   const game = useGame();
   const { stage, error, run } = useAction();
   const [turn, setTurn] = useState<Turn | null>(null);
-  const start = useRef<number | null>(null);
-  const [drag, setDrag] = useState(0);
   const [gone, setGone] = useState(0);
 
   const next = () => run(async (p) => { setTurn(null); setTurn(await game.takeTurn(pool, p)); });
@@ -34,47 +64,35 @@ function Stack({ pool, onSent }: { pool: string; onSent?: () => void }) {
   };
   useEffect(() => { void next(); }, []);
 
-  const down = (e: PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(NO_SWIPE)) return;
-    start.current = e.clientX;
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const release = (e: PointerEvent) => {
-    const moved = start.current === null ? 0 : e.clientX - start.current;
-    start.current = null;
-    setDrag(0);
-    if (Math.abs(moved) > SWIPE) skip(Math.sign(moved));
-  };
-
   if (stage && !gone) return <Wait stage={stage} />;
-  if (!turn) return <div className="center"><Oops error={error} /><Button onClick={next}>Try the line again</Button></div>;
-  const x = gone ? gone * window.innerWidth : drag;
+  if (!turn) return <div className="center"><Oops error={error} /><Button onClick={() => { game.askAgain?.(); void next(); }}>Try the line again</Button></div>;
   return (
-    <div className="stack">
-      <div key={`${turn.chainId}:${turn.step}`} className={start.current === null ? "swipe settle" : "swipe"}
-        style={{ transform: `translateX(${x}px) rotate(${x / 45}deg)`, opacity: gone ? 0 : 1 }}
-        onPointerDown={down} onPointerMove={(e) => { if (start.current !== null) setDrag(e.clientX - start.current); }}
-        onPointerUp={release} onPointerCancel={release}>
-        <TurnView turn={turn} onDone={() => { onSent?.(); setTimeout(next, 0); }} />
-      </div>
-      <div className="skip-row">
-        <Button variant="outline" size="lg" onClick={() => skip()}><X aria-hidden="true" />Skip</Button>
-        <span>or swipe the card</span>
-      </div>
+    <>
+      <Swipe turnKey={`${turn.chainId}:${turn.step}`} gone={gone} onSkip={skip}>
+        <TurnView turn={turn} onDone={() => setTimeout(next, 0)} onSkip={() => skip()} />
+      </Swipe>
       <Oops error={error} />
-    </div>
+    </>
   );
 }
 
-/** Before a wallet is connected the cards are practice ones; the wallet is asked for at the first send. */
+/** Nothing is sent before a wallet is connected, so the practice cards go nowhere. */
+const NOWHERE = { player: () => null, submitWords: async () => {}, submitDrawing: async () => {} };
+
+/** Before a wallet is connected the cards are prepared ones; the wallet is asked for at the first send. */
 function Preview({ onPlayer }: { onPlayer: () => void }) {
   const live = useGame();
-  const demo = useMemo(() => new FakeGame(250), []);
-  const [ready, setReady] = useState(false);
+  const [card, setCard] = useState(0);
+  const [gone, setGone] = useState(0);
   const [asked, setAsked] = useState(false);
+  const turn = useMemo(() => practiceTurn(card), [card]);
   const { stage, error, run } = useAction();
-  useEffect(() => { void demo.connect().then(() => setReady(true)); }, [demo]);
   const connect = () => run(async (p) => { await live.connect(p); onPlayer(); });
+  const skip = (side = -1) => {
+    if (gone) return;
+    setGone(side);
+    setTimeout(() => { setCard((n) => n + 1); setGone(0); }, 220);
+  };
 
   if (stage) return <Wait stage={stage} />;
   return (
@@ -94,7 +112,11 @@ function Preview({ onPlayer }: { onPlayer: () => void }) {
             <Button size="lg" variant="outline" onClick={() => setAsked(false)}>Keep practising</Button>
           </div>
         </section>
-      ) : ready && <GameContext.Provider value={demo}><Stack pool="0" onSent={() => setAsked(true)} /></GameContext.Provider>}
+      ) : (
+        <Swipe turnKey={turn.chainId} gone={gone} onSkip={skip}>
+          <TurnView turn={turn} sender={NOWHERE} onSkip={() => skip()} onDone={() => { setCard((n) => n + 1); setAsked(true); }} />
+        </Swipe>
+      )}
     </>
   );
 }

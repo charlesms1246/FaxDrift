@@ -1,7 +1,7 @@
 import { Button } from "../components/ui/button.tsx";
-import { useState, type FormEvent } from "react";
-import type { LinkRequest, Live } from "../game/types.ts";
-import { Connect, Locked, money, Oops, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
+import { useState } from "react";
+import type { Live } from "../game/types.ts";
+import { Connect, money, Oops, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
 
 function Wallet({ live }: { live: Live }) {
   const { stage, error, run } = useAction();
@@ -21,7 +21,7 @@ function Wallet({ live }: { live: Live }) {
       {!!earned.data && (
         <>
           <Button variant="outline" onClick={() => run(async (p) => setPaid(await live.rewardPaid(p)))}>Show what reached me</Button>
-          <Button variant="outline" onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Claim now (you pay gas)</Button>
+          <Button variant="outline" size="sm" onClick={() => run(async (p) => { await live.claimReward(p); setPaid(await live.rewardPaid(p)); })}>Not arrived? Claim it yourself (you pay gas)</Button>
         </>
       )}
       <Oops error={error} />
@@ -34,46 +34,6 @@ function Stats({ live }: { live: Live }) {
   const { data } = useLoad(() => live.playerStats(me), [me], 15_000);
   if (!data) return null;
   return <p>Day streak {data.streak} · This week {data.season.total} points · All time {data.allTime.total}</p>;
-}
-
-function Devices({ live }: { live: Live }) {
-  const { stage, error, run } = useAction();
-  const [code, setCode] = useState("");
-  const [request, setRequest] = useState<LinkRequest | null>(null);
-  const [, setVersion] = useState(0);
-  const me = useGame().player();
-
-  const lookUp = (e: FormEvent) => {
-    e.preventDefault();
-    void run(async () => setRequest(await live.claimLink(code)));
-  };
-
-  return (
-    <section className="sheet panel">
-      <h3>Link a device</h3>
-      <p className="warn">Only enter a code shown on a device you are holding. A linked key can make game moves in your name until it expires. It cannot move tokens.</p>
-      {stage ? <Wait stage={stage} /> : request ? (
-        <>
-          <p>Device key <code>{request.sessionKey}</code>, valid until {new Date(request.expiry * 1000).toLocaleDateString()}. Check it matches what the device shows.</p>
-          <Button onClick={() => run(async (p) => { await live.authorizeLink(request, p); setRequest(null); setCode(""); })}>Allow this device</Button>
-          <Button variant="outline" onClick={() => setRequest(null)}>Cancel</Button>
-        </>
-      ) : (
-        <form className="panel" onSubmit={lookUp}>
-          <label>Six-digit code<input inputMode="numeric" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
-          <Button variant="outline">Find device</Button>
-        </form>
-      )}
-      <p><small>Pages for a linked device are not yet decrypted on that device.</small></p>
-      {live.linkedKeys().map((k) => (
-        <p key={k.sessionKey}>
-          {who(k.sessionKey, me)}{" "}
-          <Button variant="destructive" size="sm" disabled={!!stage} onClick={() => run(async (p) => { await live.revokeLink(k.sessionKey, p); setVersion((v) => v + 1); })}>Revoke</Button>
-        </p>
-      ))}
-      <Oops error={error} />
-    </section>
-  );
 }
 
 function Mine() {
@@ -98,22 +58,18 @@ function Mine() {
         <Oops error={error} />
       </section>
       {live && <Wallet live={live} />}
-      <Locked feature="linking" title="Link a device" open={live && <Devices live={live} />}>Let another device play as you.</Locked>
-      <Locked feature="discord" title="Discord">Play from a Discord Activity.</Locked>
-      <Locked feature="notion" title="Notion">Play from a Notion page.</Locked>
     </>
   );
 }
 
 const MORE = [
   ["#/gallery", "Printed rolls", "Every finished chain, with Verify"],
-  ["#/events", "Events", "Daily Roll, Odd One Out, team relay and more"],
   ["#/about", "About", "How it works, limits and credits"],
 ] as const;
 
 export const Account = () => (
   <>
-    <Connect cover={{ title: "Your line", text: "Points, your play-only key, your private test-token balance and linked devices." }}><Mine /></Connect>
+    <Connect cover={{ title: "Your line", text: "Points, your play-only key, your private test-token balance and rewards." }}><Mine /></Connect>
     {MORE.map(([href, title, text]) => <a key={href} className="row-link" href={href}><strong>{title}</strong><span>{text}</span></a>)}
   </>
 );

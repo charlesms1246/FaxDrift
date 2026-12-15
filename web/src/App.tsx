@@ -13,10 +13,10 @@ import { useGame, useUnlocked } from "./ui/shared.tsx";
 import { Badge } from "./components/ui/badge.tsx";
 
 const NAV = [
-  { href: "#/", label: "Play", icon: Layers, sections: ["", "daily", "odd", "room"] },
+  { href: "#/", label: "Play", icon: Layers, sections: ["", "daily", "odd", "room", "roll", "verify"] },
   { href: "#/leaderboard", label: "Ranks", icon: Trophy, sections: ["leaderboard"] },
   { href: "#/host", label: "Create", icon: PlusSquare, sections: ["host", "events", "community"] },
-  { href: "#/account", label: "Account", icon: CircleUser, sections: ["account", "gallery", "roll", "verify", "about"] },
+  { href: "#/account", label: "Account", icon: CircleUser, sections: ["account", "gallery", "about"] },
 ] as const;
 
 function useHash() {
@@ -72,6 +72,7 @@ export function App() {
         {game.mode === "practice" && (
           <p className="mode"><Badge variant="secondary">Practice line</Badge> Bots answer; nothing leaves this tab. {import.meta.env.VITE_RELAYER_URL && <a href="./">Go live</a>}</p>
         )}
+        <header><a href="#/" className="marquee"><img src="/icon.svg" alt="" width="28" height="28" />Fax Drift</a></header>
         <main><Page path={path} params={new URLSearchParams(query)} /></main>
         <footer>{DISCLAIMER}</footer>
       </div>

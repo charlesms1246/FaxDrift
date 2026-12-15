@@ -1,19 +1,17 @@
 import { encodeAbiParameters, getAddress, isAddress, parseEventLogs, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { delegateTypes, modelBotsTypes, packWords, promptTypes } from "../../../shared/src/codec.ts";
+import { modelBotsTypes, packWords, promptTypes } from "../../../shared/src/codec.ts";
 import { gameAbi, stakedAbi, tokenAbi, usdtAbi } from "./abi.ts";
 import type { ChainDeps, Wallet } from "./chain.ts";
 import { inviteAddress, inviteSignature } from "./invite.ts";
-import { revokeKey } from "./revoke.ts";
 import type {
-  Address, Board, CommunityRoom, LinkRequest, Live, PlayerStats, Progress, RoomSettings, RoomStatus, StakedTable, Standing,
+  Address, Board, CommunityRoom, Live, PlayerStats, Progress, RoomSettings, RoomStatus, StakedTable, Standing,
 } from "./types.ts";
 
 const ZERO32 = `0x${"0".repeat(64)}` as const;
-const LINK_SECS = 30 * 86400;
 const OPERATOR_SECS = 3600;
 const FAUCET_AMOUNT = 100_000_000n; // 100 test cUSDT
-const LINK_WAIT_MS = 4 * 60_000;
+const KEEPER_WAIT_MS = 90_000;
 /** How far back a community history looks, and how many rooms it reads at once. */
 export const HISTORY_ROOMS = 500;
 const HISTORY_BATCH = 25;
@@ -77,24 +75,32 @@ export class LiveChain implements Live {
       progress("Paying the host fee");
       await wallet.write(this.deps.contract, gameAbi, "payRoom", [n]);
     }
-    progress("Proving the payment moved");
+    progress("Waiting for the house to confirm the payment");
     await this.resolve(
       async () => ((await this.deps.read("roomStatus", [n])) as [boolean, boolean, bigint, Hex])[3],
       (out) => wallet.write(this.deps.contract, gameAbi, "activateRoom", [n, out.encoded, out.proof]),
+      progress,
     );
     if (!(await this.roomStatus(roomId)).active) throw new Error("No tokens moved. Get test cUSDT under Account and try again");
   }
 
   /**
-   * Submits the decryption proof for a pending payment. The keeper does the same, so whoever is second
-   * finds the payment already resolved; that is success, not an error.
+   * The keeper submits this proof itself, so give it time first. The wallet is only asked when the
+   * keeper does not show up; whoever is second finds it already resolved, which is success.
    */
   private async resolve(
     pending: () => Promise<Hex>,
     submit: (out: { encoded: Hex; proof: Hex }) => Promise<unknown>,
+    progress: Progress,
   ) {
+    const every = this.deps.pollMs ?? 3000;
+    for (let waited = 0; waited < (this.deps.keeperWaitMs ?? KEEPER_WAIT_MS); waited += every || 1) {
+      if ((await pending()) === ZERO32) return;
+      await new Promise((r) => setTimeout(r, every));
+    }
     const handle = await pending();
     if (handle === ZERO32) return;
+    progress("The house is slow: confirm in your wallet to finish");
     try {
       await submit(await this.deps.fhe.publicDecrypt([handle]));
     } catch (error) {
@@ -135,10 +141,11 @@ export class LiveChain implements Live {
       const sig = await inviteSignature(inviteSecret, this.domain(), n, wallet.address);
       await wallet.write(staking, stakedAbi, "enter", [n, sig]);
     }
-    progress("Proving the stake moved");
+    progress("Waiting for the house to confirm the stake");
     await this.resolve(
       () => this.escrow<Hex>("pendingStake", [n, wallet.address]),
       (out) => wallet.write(staking, stakedAbi, "confirm", [n, wallet.address, out.encoded, out.proof]),
+      progress,
     );
     const after = await this.stakedTable(roomId);
     if (!after.seated) {
@@ -226,11 +233,11 @@ export class LiveChain implements Live {
       const rooms = await Promise.all(ids.map(async (n) => ({
         n, view: (await this.deps.read("room", [BigInt(n)])) as { creator: string; seats: number; joined: number; round: number; inviteKey: Address },
       })));
-      for (const { n, view } of rooms) {
-        if (view.inviteKey.toLowerCase() !== wanted.toLowerCase()) continue;
+      const hits = rooms.filter(({ view }) => view.inviteKey.toLowerCase() === wanted.toLowerCase());
+      found.push(...await Promise.all(hits.map(async ({ n, view }) => {
         const [, steps] = (await this.deps.read("roomShape", [BigInt(n)])) as [boolean, number];
-        found.push({ id: String(n), creator: view.creator, seats: view.seats, joined: view.joined, finished: view.joined === view.seats && view.round >= steps });
-      }
+        return { id: String(n), creator: view.creator, seats: view.seats, joined: view.joined, finished: view.joined === view.seats && view.round >= steps };
+      })));
     }
     return found;
   }
@@ -246,7 +253,7 @@ export class LiveChain implements Live {
   }
 
   async votePrompt(day: number, words: number[]) {
-    if (!words.length) throw new Error("Pick 1 to 3 words");
+    if (!words.length) throw new Error("Pick a word");
     const voter = this.wallet().address;
     const account = privateKeyToAccount(await this.playKey());
     const sig = await account.signTypedData({
@@ -281,49 +288,5 @@ export class LiveChain implements Live {
   async playerStats(player: Address): Promise<PlayerStats> {
     const raw = await this.deps.api.player(player);
     return { allTime: standing(raw.allTime), season: standing(raw.season), streak: num(raw.streak) };
-  }
-
-  async claimLink(code: string): Promise<LinkRequest> {
-    if (!/^\d{6}$/.test(code)) throw new Error("The code is six digits");
-    const player = this.wallet().address;
-    const expiry = Math.floor(Date.now() / 1000) + LINK_SECS;
-    const raw = await this.deps.api.claimLink({ code, player, expiry });
-    const { id, sessionKey } = raw as { id?: unknown; sessionKey?: unknown };
-    if (typeof id !== "string" || typeof sessionKey !== "string" || !isAddress(sessionKey)) throw new Error("The relayer sent nonsense");
-    if (sessionKey.toLowerCase() === player.toLowerCase()) throw new Error("That is not a device key");
-    return { id, sessionKey: getAddress(sessionKey), expiry };
-  }
-
-  async authorizeLink({ id, sessionKey, expiry }: LinkRequest, progress: Progress) {
-    const wallet = this.wallet();
-    const message = { player: wallet.address, sessionKey, expiry: BigInt(expiry) };
-    progress("Sign in your wallet");
-    const playerSig = await wallet.signTypedData({ domain: this.domain(), types: delegateTypes, primaryType: "Delegate", message });
-    progress("Waiting for the device to sign");
-    let sessionKeySig: unknown;
-    for (let waited = 0; !sessionKeySig && waited < LINK_WAIT_MS; waited += this.deps.pollMs ?? 2000) {
-      sessionKeySig = (await this.deps.api.link(id)).sessionKeySig;
-      if (!sessionKeySig) await new Promise((r) => setTimeout(r, this.deps.pollMs ?? 2000));
-    }
-    if (typeof sessionKeySig !== "string") throw new Error("The device never answered. Ask it for a new code");
-    progress("Registering the device");
-    const hash = await this.deps.api.delegate({ ...message, playerSig, sessionKeySig });
-    await this.deps.receiptLogs(hash);
-    this.saveLinks([...this.linkedKeys().filter((k) => k.sessionKey !== sessionKey), { id, sessionKey, expiry }]);
-  }
-
-  private linkKey() { return `faxdrift:links:${this.deps.chainId}:${this.deps.contract}:${this.wallet().address}`; }
-  private saveLinks(links: LinkRequest[]) { this.deps.storage.setItem(this.linkKey(), JSON.stringify(links)); }
-  linkedKeys(): LinkRequest[] {
-    try {
-      return JSON.parse(this.deps.storage.getItem(this.linkKey()) ?? "[]") as LinkRequest[];
-    } catch {
-      return [];
-    }
-  }
-
-  async revokeLink(sessionKey: Address, progress: Progress) {
-    await revokeKey(this.deps, this.wallet(), this.domain(), sessionKey, progress);
-    this.saveLinks(this.linkedKeys().filter((k) => k.sessionKey !== sessionKey));
   }
 }

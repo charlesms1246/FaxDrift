@@ -8,12 +8,13 @@ Play: **https://faxdrift.charlesms.dev** (Ethereum Sepolia, Zama Protocol)
 
 ## The game
 
-You start with a secret prompt, picked from a card of words. The next player draws it. The player after that sees only the drawing and taps up to 3 of the 8 words on its card. Nobody types, and you only ever see the page before yours. When the chain is complete the roll prints: the prompt, and how it drifted page by page.
+You start with a secret prompt: one word picked from a card. The next player draws it. The player after that sees only the drawing and taps one of the 8 words on its card. Nobody types, and you only ever see the page before yours. When the chain is complete the roll prints: the prompt, and how it drifted page by page. Each turn has a 45-second clock. Before connecting a wallet, visitors play a looping set of practice cards.
 
 - **Rooms** of 4 to 12 seats, and **team relay** rooms where two teams race the same hidden prompt.
 - **Free join:** a stack of live turns. Swipe to skip, tap to play.
-- **Daily Roll, Time Trial, Streak, Odd One Out** (up to 24 readers of one drawing), a weekly leaderboard, and staked rooms.
+- **Daily Roll, Streak, Odd One Out** (up to 24 readers of one drawing), a weekly leaderboard, and staked rooms.
 - **Lossy Fax** (experimental rooms): the drawing is squeezed to 1,024 bits, sent as four FHE values, and rebuilt blurred for the next player.
+- **Printed rolls** load from a cache on the game server, checked against the key management service signatures.
 - **Community:** rooms that keep their history under a code, a voted prompt for the next day, awards, and private tips.
 - **Scoring:** *relay* (your words still hit the original prompt) and *rarity* (you picked a word the other readers of the same drawing did not).
 - **No gas, one signature.** You sign once to create a play-only session key. A relayer pays gas and can be revoked at any time.

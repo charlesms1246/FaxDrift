@@ -28,19 +28,28 @@ export function useAction() {
   return { stage, error, run };
 }
 
-export function useLoad<T>(load: () => Promise<T>, deps: unknown[], everyMs = 0) {
+/**
+ * Loads, then reloads every `everyMs` after the last load has finished, so slow loads never pile up.
+ * A hidden tab waits, and `done` ends the polling once nothing can change.
+ */
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[], everyMs = 0, done?: (data: T) => boolean) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let live = true;
-    const go = () => load().then(
-      (d) => { if (live) { setData(d); setError(null); } },
-      (e) => { if (live) setError(message(e)); },
-    );
-    void go();
-    const timer = everyMs ? setInterval(go, everyMs) : undefined;
-    return () => { live = false; clearInterval(timer); };
+    let timer: ReturnType<typeof setTimeout>;
+    const again = () => { if (live && everyMs) timer = setTimeout(() => go(), everyMs); };
+    // The first load runs even in a hidden tab, or the screen would sit empty when shown.
+    const go = (first = false) => {
+      if (!first && document.hidden) return again();
+      load().then(
+        (d) => { if (!live) return; setData(d); setError(null); if (!done?.(d)) again(); },
+        (e) => { if (live) { setError(message(e)); again(); } },
+      );
+    };
+    go(true);
+    return () => { live = false; clearTimeout(timer); };
   }, [...deps, tick]);
   return { data, error, reload: useCallback(() => setTick((t) => t + 1), []) };
 }

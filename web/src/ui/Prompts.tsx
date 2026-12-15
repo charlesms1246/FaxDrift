@@ -43,7 +43,7 @@ function Ballot() {
           <label>Find words<input value={query} maxLength={20} onChange={(e) => setQuery(e.target.value)} /></label>
           <div className="words">
             {matchWords(words, query, picked).map((id) => (
-              <Button variant="outline" key={id} disabled={picked.length >= 3} onClick={() => setPicked((p) => [...p, id])}>{words[id]}</Button>
+              <Button variant="outline" key={id} onClick={() => setPicked([id])}>{words[id]}</Button>
             ))}
           </div>
           {!!picked.length && (

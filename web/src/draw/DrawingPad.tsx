@@ -8,7 +8,7 @@ import { lossyCodec } from "../game/lossy.ts";
 
 const MAX_LIVE_STROKES = 255;
 
-export function DrawingPad({ onSend, blurred = false }: { onSend: (strokes: Stroke[]) => void; blurred?: boolean }) {
+export function DrawingPad({ onSend, onChange, blurred = false }: { onSend: (strokes: Stroke[]) => void; onChange?: (strokes: Stroke[]) => void; blurred?: boolean }) {
   const [preview, setPreview] = useState<bigint[] | null>(null);
   const ref = useRef<HTMLCanvasElement>(null);
   const live = useRef<Stroke | null>(null);
@@ -20,6 +20,7 @@ export function DrawingPad({ onSend, blurred = false }: { onSend: (strokes: Stro
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
     if (ctx) paint(ctx, strokes);
+    onChange?.(strokes);
   }, [strokes]);
 
   useEffect(() => {

@@ -117,7 +117,7 @@ if (botKeys.length) {
     return { account: botAccount, fhe: fheFor(createWalletClient({ chain, transport: http(rpcUrl), account: botAccount })) };
   });
   // However many rooms strangers open, bots stop spending after this many moves a day.
-  const botMoves = new DailyCap(Number(env("BOT_DAILY_MOVES", "300")));
+  const botMoves = new DailyCap(Number(env("BOT_DAILY_MOVES", "1500")));
   // Optional, and only in rooms whose host agreed: bots read drawings with a hosted model. The free tier is small, so calls are capped.
   const modelCalls = new DailyCap(Number(env("MODEL_DAILY_CALLS", "200")));
   const ask = modelKey ? openRouterGuesser(modelKey, env("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free")) : undefined;
@@ -132,7 +132,7 @@ if (botKeys.length) {
     },
     drawing: (hash) => blobs.get(hash),
     doodle: (word) => doodleFor(word),
-    floodSeats: Number(env("BOT_FLOOD_SEATS", "12")),
+    floodSeats: Number(env("BOT_FLOOD_SEATS", "60")),
     joinAfterMs: Number(env("BOT_JOIN_MS", "30000")),
   });
   every(tickMs, "runner", () => runner.tick());

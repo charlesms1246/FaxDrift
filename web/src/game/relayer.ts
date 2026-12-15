@@ -39,10 +39,13 @@ export function relayerApi(base: string, fetcher: typeof fetch = (...args) => fe
     blob: async (hash: Hex) => hex((await call(`/v1/blobs/${hash}`)).sealed),
     leaderboard: (season: "current" | "all") => call(season === "all" ? "/v1/leaderboard?season=all" : "/v1/leaderboard"),
     player: (player: string) => call(`/v1/players/${encodeURIComponent(player)}`),
-    claimLink: (body: unknown) => call("/v1/link/claim", body),
-    link: (id: string) => call(`/v1/link/${encodeURIComponent(id)}`),
     prompts: () => call("/v1/prompts"),
     votePrompt: (body: unknown) => call("/v1/prompts", body),
+    /** Kept copies of public decryptions; the caller checks the KMS signature before believing one. */
+    reveals: async (handles: Hex[]) => {
+      const out = await call("/v1/reveals", { handles });
+      return { cleartexts: hex(out.cleartexts), proof: hex(out.proof) };
+    },
     modelRoom: (roomId: string) => call(`/v1/rooms/model/${encodeURIComponent(roomId)}`),
     allowModelBots: (body: unknown) => call("/v1/rooms/model", body),
     vote: async (body: unknown) => { await call("/v1/votes", body); },

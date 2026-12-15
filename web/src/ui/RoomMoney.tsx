@@ -21,7 +21,7 @@ export function PayPanel({ id, status, host, onDone }: { id: string; status: Roo
 export function StakePanel({ id, secret, room, onDone }: { id: string; secret: string; room: Room; onDone: () => void }) {
   const live = useGame().live!;
   const { stage, error, run } = useAction();
-  const table = useLoad(() => live.stakedTable(id), [id], 5000);
+  const table = useLoad(() => live.stakedTable(id), [id], 5000, (t) => !t.open && t.owed === 0n);
   if (stage) return <Wait stage={stage} />;
   const t = table.data;
   if (!t) return <Oops error={table.error} />;
@@ -37,9 +37,11 @@ export function StakePanel({ id, secret, room, onDone }: { id: string; secret: s
           {t.pending ? "Finish your stake" : `Stake ${money(t.stake)} and sit down`}
         </Button>
       )}
-      {t.open && t.seated && room.finished && <Button onClick={() => act((p) => live.settleStake(id, p))}>Settle the pot</Button>}
-      {stale && <Button variant="outline" onClick={() => act((p) => live.cancelStake(id, p))}>Never filled: cancel and refund</Button>}
-      {t.owed > 0n && <Button onClick={() => act((p) => live.claimStake(id, p))}>Claim {money(t.owed)}</Button>}
+      {/* The keeper settles, pays out and refunds; these are for when it does not. */}
+      {(t.owed > 0n || stale || (t.open && t.seated && room.finished)) && <p>The house sends this to wallets automatically.</p>}
+      {t.open && t.seated && room.finished && <Button variant="outline" size="sm" onClick={() => act((p) => live.settleStake(id, p))}>Settle it yourself (you pay gas)</Button>}
+      {stale && <Button variant="outline" size="sm" onClick={() => act((p) => live.cancelStake(id, p))}>Never filled: refund it yourself (you pay gas)</Button>}
+      {t.owed > 0n && <Button variant="outline" size="sm" onClick={() => act((p) => live.claimStake(id, p))}>Claim {money(t.owed)} yourself (you pay gas)</Button>}
       {!t.open && t.owed === 0n && <p>This table is closed. Winnings and refunds are sent to wallets automatically.</p>}
       <Oops error={error} />
     </section>

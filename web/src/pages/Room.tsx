@@ -1,6 +1,6 @@
 import { Button } from "../components/ui/button.tsx";
 import type { Room } from "../game/types.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { decodeFilters, remember } from "../game/dictionaries.ts";
 import { MODEL_NOTICE, modelFailed } from "../game/model.ts";
 import { PayPanel, StakePanel } from "../ui/RoomMoney.tsx";
@@ -8,24 +8,34 @@ import { TurnView } from "../ui/TurnView.tsx";
 import { Connect, Oops, useAction, useGame, useLoad, Wait, who } from "../ui/shared.tsx";
 
 const POLL_MS = 3000;
+const KEEPER_GRACE_MS = 60_000;
 
 function Lobby({ id, secret }: { id: string; secret: string }) {
   const game = useGame();
   const { stage, error, run } = useAction();
+  // Asked once: whether a room is staked and whether its bots may use the model do not change.
+  const fixed = useRef<{ staked?: boolean; model?: boolean }>({});
   const state = useLoad(async () => {
     const room = await game.room(id);
-    const turn = room.mySeat !== null && room.started && !room.finished ? await game.roomTurn(id) : null;
+    const turn = room.mySeat !== null && room.started && !room.finished ? await game.roomTurn(id, room) : null;
     const status = game.live && !room.started ? await game.live.roomStatus(id) : null;
-    const staked = game.live ? status?.staked ?? (await game.live.roomStatus(id)).staked : false;
-    // A failed lookup must not take the room down with it.
-    const model = !!game.live && !room.finished && await game.live.modelBots(id).then((m) => m.allowed, () => false);
+    const known = fixed.current;
+    if (game.live && known.staked === undefined) known.staked = status?.staked ?? (await game.live.roomStatus(id)).staked;
+    // A failed lookup must not take the room down with it; it is simply asked again next time.
+    if (game.live && known.model === undefined) known.model = await game.live.modelBots(id).then((m) => m.allowed, () => undefined);
+    const staked = !!known.staked;
+    const model = !!known.model && !room.finished;
     return { room, turn, status, staked, model };
-  }, [id], POLL_MS);
+  }, [id], POLL_MS, ({ room }) => room.finished && (!room.teams || !!room.teamScores?.some(Boolean)));
   const [copied, setCopied] = useState(false);
   const [, setNow] = useState(0);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
-  if (!state.data) return state.error ? <Oops error={state.error} /> : <Wait stage="Finding the room" />;
+  const retry = () => { game.askAgain?.(); state.reload(); };
+  const failed = state.error && (
+    <><Oops error={state.error} /><Button variant="outline" onClick={retry}>Try again</Button></>
+  );
+  if (!state.data) return failed || <Wait stage="Finding the room" />;
   const { room, turn, status, staked, model } = state.data;
   const me = game.player();
   if (stage) return <Wait stage={stage} />;
@@ -53,8 +63,12 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
       {room.started && !room.finished && !turn && (
         <>
           <Wait stage={waiting(room)} />
-          {Date.now() > room.deadline && (
-            <Button variant="outline" onClick={() => run(async () => { await game.advance(id); state.reload(); })}>Deadline passed: move on</Button>
+          {Date.now() > room.deadline && game.live && <p>Time is up. The house moves the round on by itself.</p>}
+          {/* On the live line the keeper does this, so the wallet is only offered once it is clearly late. */}
+          {Date.now() > room.deadline + (game.live ? KEEPER_GRACE_MS : 0) && (
+            <Button variant="outline" size={game.live ? "sm" : "default"} onClick={() => run(async () => { await game.advance(id); state.reload(); })}>
+              {game.live ? "Move it on yourself (you pay gas)" : "Deadline passed: move on"}
+            </Button>
           )}
         </>
       )}
@@ -66,6 +80,7 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
           {room.chainIds.map((c, i) => <Button key={c} variant="outline" asChild><a href={`#/roll/${c}`}>Chain {i + 1}</a></Button>)}
         </div>
       )}
+      {failed}
       <Oops error={error} />
     </>
   );

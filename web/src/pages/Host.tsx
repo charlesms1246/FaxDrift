@@ -1,6 +1,7 @@
 import { Button } from "../components/ui/button.tsx";
 import { useState, type FormEvent } from "react";
 import { PACKS, sanitizeWord, type DictionaryFilters, type Pack } from "../../../shared/src/dictionary.ts";
+import { PLAYER_SECS } from "../game/clock.ts";
 import { communitySecret, MAX_CODE, normalizeCode } from "../game/community.ts";
 import { encodeFilters, remember } from "../game/dictionaries.ts";
 import { MODEL_CONSENT, modelFailed } from "../game/model.ts";
@@ -12,15 +13,15 @@ export const roomLink = (roomId: string, filters: string, secret: string) =>
 const newSecret = () =>
   "0x" + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
+/** The round's window on-chain: the player's clock plus the time a page takes to land. */
+const ROUND_SECS = 90;
+
 function Form({ preset, code: given }: { preset: string; code: string }) {
-  const trial = preset === "trial";
   const canTeam = useUnlocked("teamRelay");
   const [teams, setTeams] = useState(preset === "teams");
   const game = useGame();
   const { stage, error, run } = useAction();
   const [seats, setSeats] = useState(4);
-  const [drawSecs, setDraw] = useState(trial ? 45 : 90);
-  const [readSecs, setRead] = useState(45);
   const [bots, setBots] = useState(true);
   const [isPrivate, setPrivate] = useState(false);
   const [level, setLevel] = useState<1 | 2>(2);
@@ -47,7 +48,7 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
       const filters: DictionaryFilters = { packs, level, custom: custom.split(",").map(sanitizeWord).filter(Boolean) };
       const { hash } = remember(filters);
       const inviteSecret = community ? communitySecret(community) : isPrivate ? newSecret() : "";
-      const settings = { seats, drawSecs, readSecs, botsAllowed: botsOn, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret, lossy: lossy && canLossy };
+      const settings = { seats, drawSecs: ROUND_SECS, readSecs: ROUND_SECS, botsAllowed: botsOn, teams: teams && canTeam && !staked, dictHash: hash, inviteSecret, lossy: lossy && canLossy };
       const id = staked && !teams && game.live
         ? await game.live.createStakedRoom(settings, BigInt(Math.round(Number(stake) * 1_000_000)), progress)
         : await game.createRoom(settings, progress);
@@ -63,17 +64,11 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
   if (stage) return <Wait stage={stage} />;
   return (
     <form className="sheet host" onSubmit={create}>
-      <h2>{trial ? "Host a Time Trial" : "Host a room"}</h2>
-      {trial && <p>Short rounds: 45 seconds to draw and to read.</p>}
+      <h2>Host a room</h2>
+      <p>{PLAYER_SECS} seconds a turn.</p>
       {canTeam && <label className="check"><input type="checkbox" checked={teams} onChange={(e) => { setTeams(e.target.checked); if (e.target.checked) { setStaked(false); setSeats((n) => Math.max(4, n - (n % 4))); } }} />Team relay: two teams, one hidden prompt</label>}
       <label>Seats <output>{seats}</output>
         <input type="range" min={4} max={12} step={teams ? 4 : 1} value={seats} onChange={(e) => setSeats(+e.target.value)} />
-      </label>
-      <label>Seconds to draw
-        <input type="number" min={30} max={86400} required value={drawSecs} onChange={(e) => setDraw(+e.target.value)} />
-      </label>
-      <label>Seconds to read
-        <input type="number" min={45} max={86400} required value={readSecs} onChange={(e) => setRead(+e.target.value)} />
       </label>
       <label className="check"><input type="checkbox" checked={bots && !closed && !staked} disabled={closed || staked} onChange={(e) => setBots(e.target.checked)} />Bots fill empty seats</label>
       {botsOn && model.data && <label className="check"><input type="checkbox" checked={readers} onChange={(e) => setReaders(e.target.checked)} />{MODEL_CONSENT}</label>}
@@ -129,7 +124,7 @@ function Form({ preset, code: given }: { preset: string; code: string }) {
 export const Host = ({ preset, code }: { preset: string; code: string }) => (
   <>
     <Connect cover={{ title: "Host a room", text: "Set the seats, the clock and the word packs, then send friends the invite link. Every player starts a chain." }}><Form key={`${preset}:${code}`} preset={preset} code={code} /></Connect>
-    <a className="row-link" href="#/events"><strong>Events</strong><span>Daily Roll, team relay, Time Trial and more</span></a>
+    <a className="row-link" href="#/events"><strong>Events</strong><span>Daily Roll, team relay and more</span></a>
     <a className="row-link" href="#/community"><strong>Community rooms</strong><span>Share a code; its rooms keep their history</span></a>
   </>
 );

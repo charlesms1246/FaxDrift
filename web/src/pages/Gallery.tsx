@@ -2,7 +2,7 @@ import { Button } from "../components/ui/button.tsx";
 import { useState } from "react";
 import { scoreChain } from "../../../shared/src/score.ts";
 import { wordsFor } from "../game/dictionaries.ts";
-import { AWARDS, type Award, type PrintedChain } from "../game/types.ts";
+import { AWARDS, type Award, type Cover, type PrintedChain } from "../game/types.ts";
 import { DrawingView } from "../draw/DrawingView.tsx";
 import { LossyView } from "../draw/LossyView.tsx";
 import { hitStreak } from "../game/streak.ts";
@@ -12,34 +12,36 @@ import { Locked, Oops, Sheet, useAction, useGame, useLoad, Wait, who } from "../
 
 const AWARD_NAMES: Record<Award, string> = { drift: "Best drift", save: "Best save", prompt: "Best prompt" };
 
-const spell = (chain: PrintedChain, ids: number[]) => {
+const spell = (chain: { dictHash: PrintedChain["dictHash"] }, ids: number[]) => {
   const words = wordsFor(chain.dictHash);
   return ids.length ? ids.map((id) => words?.[id] ?? `#${id}`).join(" · ") : "(blank)";
 };
 
 /** The first drawing of a roll, as its cover. */
-function Thumb({ chain }: { chain: PrintedChain }) {
-  const first = chain.drawings.find((d) => d.strokes || d.code);
-  if (!first) return <span className="thumb blank">blank roll</span>;
-  return <span className="thumb">{first.code ? <LossyView code={first.code} label={`First drawing of roll ${chain.id}`} /> : <DrawingView strokes={first.strokes!} label={`First drawing of roll ${chain.id}`} />}</span>;
+function Thumb({ roll }: { roll: Cover }) {
+  const label = `First drawing of roll ${roll.id}`;
+  if (roll.code) return <span className="thumb"><LossyView code={roll.code} label={label} /></span>;
+  return roll.strokes ? <span className="thumb"><DrawingView strokes={roll.strokes} label={label} /></span> : <span className="thumb blank">blank roll</span>;
 }
 
 export function Gallery() {
   const game = useGame();
-  const { data, error } = useLoad(() => game.prints(), [], 10_000);
-  if (!data) return error ? <Oops error={error} /> : <Wait stage="Unrolling the prints" />;
+  const [early, setEarly] = useState<Cover[]>([]);
+  const state = useLoad(() => game.covers(setEarly), [], 30_000);
+  const rolls = state.data ?? (early.length ? early : null);
+  if (!rolls) return state.error ? <Oops error={state.error} /> : <Wait stage="Unrolling the prints" />;
   return (
     <>
       <h1>Printed rolls</h1>
-      {!data.length && <p>No roll has printed yet. A chain prints when its last page is in.</p>}
+      {!rolls.length && <p>No roll has printed yet. A chain prints when its last page is in.</p>}
       <ul className="rolls">
-        {data.map((chain) => (
-          <li key={chain.id}>
-            <a href={`#/roll/${chain.id}`}>
-              <Thumb chain={chain} />
-              <strong>Roll {chain.id}</strong>
-              <mark>{spell(chain, chain.promptWords)}</mark>
-              <span>ended as {spell(chain, chain.drawings.flatMap((d) => d.readings.slice(0, 1)).at(-1)?.words ?? [])}</span>
+        {rolls.map((roll) => (
+          <li key={roll.id}>
+            <a href={`#/roll/${roll.id}`}>
+              <Thumb roll={roll} />
+              <strong>Roll {roll.id}</strong>
+              <mark>{spell(roll, roll.prompt)}</mark>
+              <span>ended as {spell(roll, roll.ending)}</span>
             </a>
           </li>
         ))}

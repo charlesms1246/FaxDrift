@@ -14,7 +14,10 @@ async function load(): Promise<Game> {
   if (practice) return new FakeGame();
   const { connectChain } = await import("./game/connect.ts");
   const { VITE_CONTRACT: contract, VITE_DEPLOY_BLOCK: block, VITE_RPC_URL: rpcUrl } = import.meta.env;
-  return connectChain({ relayerUrl: relayer!, contract, rpcUrl, deployBlock: BigInt(block || 0) });
+  const game = await connectChain({ relayerUrl: relayer!, contract, rpcUrl, deployBlock: BigInt(block || 0) });
+  // A returning player is picked up without a prompt, but never at the cost of a blank screen.
+  await Promise.race([game.resume().catch(() => {}), new Promise((done) => setTimeout(done, 2500))]);
+  return game;
 }
 
 root.render(<p className="oops" role="status">Warming up the line...</p>);

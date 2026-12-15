@@ -10,9 +10,6 @@ export function Events() {
       <Locked feature="daily" title="Daily Roll" open={<a className="event" href="#/daily"><h3>Daily Roll</h3><p>One shared pool a day, three turns each.</p></a>}>
         One shared pool a day, three turns each.
       </Locked>
-      <Locked feature="trial" title="Time Trial" open={<a className="event" href="#/host?preset=trial"><h3>Time Trial</h3><p>Host a room with 45-second rounds.</p></a>}>
-        Short deadlines.
-      </Locked>
       <Locked feature="streak" title="Streak" open={<a className="event" href="#/gallery"><h3>Streak</h3><p>Every print shows how many readings in a row stayed on target from the start.</p></a>}>
         How long a chain stays on target.
       </Locked>

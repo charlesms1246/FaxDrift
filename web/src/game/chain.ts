@@ -14,7 +14,7 @@ import { LiveChain, roomData } from "./live.ts";
 import { lossyCodec } from "./lossy.ts";
 import type { RelayerApi } from "./relayer.ts";
 import type {
-  Address, Award, Check, Game, PrintedChain, PrintedDrawing, Progress, Room, RoomSettings, Session, Tally, Turn,
+  Address, Award, Check, Cover, Game, PrintedChain, PrintedDrawing, Progress, Room, RoomSettings, Session, Tally, Turn,
 } from "./types.ts";
 
 const ZERO32 = `0x${"0".repeat(64)}` as const;
@@ -25,6 +25,9 @@ const MOVE_SECS = 600;
 const DECRYPT_CHUNK = 12;
 const GALLERY_SIZE = 12;
 const GALLERY_SCAN = 100;
+/** The most handles the relayer answers for in one request. */
+const KEPT_LIMIT = 64;
+const SCAN_BATCH = 20;
 
 export type FheInput =
   | { type: "eaddress"; value: Hex }
@@ -34,7 +37,11 @@ export interface Fhe {
   /** `user` is whoever will send the transaction: the input proof is bound to it. */
   encrypt(values: FheInput[], user: Address, contract?: Address): Promise<{ handles: Hex[]; inputProof: Hex }>;
   userDecrypt(handles: Hex[], contract?: Address): Promise<bigint[]>;
+  /** Lets the next private decryption ask for a signature again after one was declined. */
+  askAgain?(): void;
   publicDecrypt(handles: Hex[]): Promise<{ values: bigint[]; encoded: Hex; proof: Hex }>;
+  /** The relayer's kept copy of a public decryption, signature checked; null when there is none to trust. */
+  keptDecrypt?(handles: Hex[]): Promise<{ values: bigint[]; encoded: Hex; proof: Hex } | null>;
 }
 
 export interface Wallet {
@@ -65,6 +72,10 @@ export interface ChainDeps {
   emittedPoints(chainId: bigint): Promise<({ player: string } & Points)[] | null>;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   pollMs?: number;
+  /** How long a step the keeper also performs waits for it before asking the wallet. */
+  keeperWaitMs?: number;
+  /** The account a wallet already shares with this site, found without prompting. */
+  silentAccount?(): Promise<Address | null>;
 }
 
 interface RoomView {
@@ -103,7 +114,12 @@ export class ChainGame implements Game {
   readonly mode = "chain" as const;
   private wallet: Wallet | null = null;
   private turns = new Map<string, Turn>();
-  private printed = new Map<string, PrintedChain>();
+  private printed = new Map<string, Promise<PrintedChain>>();
+  private opened = new Map<string, Promise<Cover>>();
+  /** Seats and chains of a full room never change again. */
+  private full = new Map<string, { taken: Address[]; chains: bigint[] }>();
+  /** The play key the chain last confirmed, so it is not asked again for every move. */
+  private confirmedKey: { key: Hex; expiry: number } | null = null;
 
   readonly live: LiveChain;
 
@@ -122,6 +138,7 @@ export class ChainGame implements Game {
     progress("Waiting for your wallet");
     const wallet = await this.deps.connectWallet();
     this.turns.clear();
+    this.confirmedKey = null;
     this.wallet = wallet;
     try {
       // With the relayer down there is nothing to delegate to: moves then go from the wallet itself.
@@ -133,12 +150,31 @@ export class ChainGame implements Game {
     return wallet.address;
   }
 
+  /** Picks the line back up after a reload. It never prompts: anything that would need a signature waits for Connect. */
+  async resume(): Promise<void> {
+    const address = await this.deps.silentAccount?.();
+    if (!address) return;
+    let stored: StoredSession | null = null;
+    try { stored = JSON.parse(this.deps.storage.getItem(this.key("session", address)) ?? "null") as StoredSession | null; } catch { /* unreadable: connect by hand */ }
+    if (!stored || !/^0x[0-9a-f]{64}$/i.test(stored.key)) return;
+    const soon = Math.floor(Date.now() / 1000) + RENEW_SECS;
+    const session = privateKeyToAccount(stored.key).address;
+    if (Number(await this.deps.read("delegationExpiry", [address, session])) <= soon) return;
+    const wallet = await this.deps.connectWallet();
+    if (!same(wallet.address, address)) return;
+    this.wallet = wallet;
+    this.confirmedKey = { key: stored.key, expiry: stored.expiry };
+  }
+
+  askAgain() { this.deps.fhe.askAgain?.(); }
+
   async revokeSession() {
     const wallet = this.need();
     const session = this.session();
     if (!session) return;
     await revokeKey(this.deps, wallet, this.domain(), session.sessionKey, () => {});
     this.deps.storage.removeItem(this.key("session"));
+    this.confirmedKey = null;
     this.wallet = null;
   }
 
@@ -159,16 +195,18 @@ export class ChainGame implements Game {
 
   async room(roomId: string): Promise<Room> {
     const n = id(roomId);
+    const known = this.full.get(roomId);
     const [view, taken, chains, [teams, steps]] = await Promise.all([
       this.deps.read("room", [n]) as Promise<RoomView>,
-      this.deps.read("seatsOf", [n]) as Promise<Address[]>,
-      this.deps.read("chainsOf", [n]) as Promise<bigint[]>,
+      known?.taken ?? this.deps.read("seatsOf", [n]) as Promise<Address[]>,
+      known?.chains ?? this.deps.read("chainsOf", [n]) as Promise<bigint[]>,
       this.deps.read("roomShape", [n]) as Promise<[boolean, number]>,
     ]);
     if (!view.seats) throw new Error("No such room");
     const me = this.player();
     const seat = me ? taken.findIndex((p) => same(p, me)) : -1;
     const started = view.joined === view.seats;
+    if (started && taken.length === view.seats && chains.length) this.full.set(roomId, { taken, chains });
     const finished = started && view.round >= steps;
     let teamScores: [number, number] | null = null;
     if (teams && finished) {
@@ -182,8 +220,8 @@ export class ChainGame implements Game {
     };
   }
 
-  async roomTurn(roomId: string): Promise<Turn | null> {
-    const room = await this.room(roomId);
+  async roomTurn(roomId: string, known?: Room): Promise<Turn | null> {
+    const room = known ?? await this.room(roomId);
     if (room.mySeat === null || !room.started || room.finished) return null;
     // Team rooms: seat 2(s - 1) + t plays step s of team t. Classic: seat (c + s) % seats plays chain c.
     if (room.teams && Math.floor(room.mySeat / 2) !== room.round - 1) return null;
@@ -215,7 +253,7 @@ export class ChainGame implements Game {
   }
 
   async submitWords(turn: Turn, ids: number[], progress: Progress) {
-    if (ids.length < 1) throw new Error("Pick 1 to 3 words");
+    if (ids.length < 1) throw new Error("Pick a word");
     const words = packWords(ids);
     progress("Encrypting your picks");
     const relayer = await this.deps.relayerAddress();
@@ -261,21 +299,100 @@ export class ChainGame implements Game {
     await this.send(MoveKind.SubmitCode, id(turn.chainId), turn.step, progress, input, relayer);
   }
 
-  async prints(): Promise<PrintedChain[]> {
+  async covers(partial?: (covers: Cover[]) => void): Promise<Cover[]> {
     const count = Number(await this.deps.read("chainCount"));
-    const found: PrintedChain[] = [];
-    for (let n = count; n > 0 && n > count - GALLERY_SCAN && found.length < GALLERY_SIZE; n--) {
-      const view = await this.chainView(BigInt(n));
-      if (view.printed) found.push(await this.print(String(n)));
+    const ids: string[] = [];
+    for (let top = count; top > 0 && top > count - GALLERY_SCAN && ids.length < GALLERY_SIZE; top -= SCAN_BATCH) {
+      const batch = Array.from({ length: Math.min(SCAN_BATCH, top) }, (_, i) => top - i);
+      const views = await Promise.all(batch.map((n) => this.chainView(BigInt(n))));
+      ids.push(...batch.filter((_, i) => views[i]!.printed).map(String));
     }
-    return found;
+    const wanted = ids.slice(0, GALLERY_SIZE);
+    const found = new Map<string, Cover>();
+    const inOrder = () => wanted.flatMap((n) => found.get(n) ?? []);
+    const results = await Promise.allSettled(wanted.map(async (n) => {
+      found.set(n, await this.cover(n));
+      partial?.(inOrder());
+    }));
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed && !found.size) throw failed.reason;
+    return inOrder();
   }
 
-  async print(chainId: string): Promise<PrintedChain> {
-    const cached = this.printed.get(chainId);
-    if (cached) return cached;
-    const { chain } = await this.reveal(chainId);
-    this.printed.set(chainId, chain);
+  private async kept(handles: Hex[]) {
+    return handles.length <= KEPT_LIMIT ? (await this.deps.fhe.keptDecrypt?.(handles)) ?? null : null;
+  }
+
+  /** Publicly decrypts a handle list: the relayer's copy if it has one, otherwise the network, in pieces it accepts. */
+  private async open(handles: Hex[]) {
+    if (!handles.length) return [];
+    const kept = await this.kept(handles);
+    if (kept) return [{ handles, ...kept }];
+    const chunks = Array.from({ length: Math.ceil(handles.length / DECRYPT_CHUNK) }, (_, i) => handles.slice(i * DECRYPT_CHUNK, (i + 1) * DECRYPT_CHUNK));
+    return Promise.all(chunks.map(async (chunk) => ({ handles: chunk, ...await this.deps.fhe.publicDecrypt(chunk) })));
+  }
+
+  /** A printed roll never changes, so its card is opened once and kept. */
+  private cover(chainId: string): Promise<Cover> {
+    let cover = this.opened.get(chainId);
+    if (!cover) {
+      this.opened.set(chainId, cover = this.openCover(chainId));
+      cover.catch(() => this.opened.delete(chainId));
+    }
+    return cover;
+  }
+
+  private async openCover(chainId: string): Promise<Cover> {
+    const slot = `faxdrift:cover:${this.deps.chainId}:${this.deps.contract}:${chainId}`;
+    try {
+      const kept = JSON.parse(this.deps.storage.getItem(slot) ?? "null") as (Omit<Cover, "code"> & { code?: string[] }) | null;
+      if (kept) return { ...kept, code: kept.code?.map(BigInt) };
+    } catch { /* unreadable: open it again */ }
+    const n = BigInt(chainId);
+    const view = await this.chainView(n);
+    const [pages, lossy] = await Promise.all([
+      Promise.all(Array.from({ length: view.length }, (_, s) => this.page(n, s))),
+      this.isLossy(view),
+    ]);
+    const drawn = pages.map((_, s) => s).filter((s) => s % 2 === 1);
+    let coded: Hex[] | null = null;
+    let picture: number | undefined;
+    for (const step of drawn) {
+      coded = lossy ? await this.codeOf(n, step) : null;
+      if (coded || pages[step]!.sealedHash !== ZERO32) { picture = step; break; }
+    }
+    let ending = ZERO32 as Hex;
+    for (const step of [...drawn].reverse()) {
+      const next = pages[step + 1];
+      if (!next) continue;
+      const said = next.submitted && next.words !== ZERO32 ? next
+        : ((await this.deps.read("sideReadings", [n, step + 1])) as PageView[]).find((p) => p.submitted && p.words !== ZERO32);
+      if (said) { ending = said.words; break; }
+    }
+    const sealed = picture !== undefined && !coded ? pages[picture]! : null;
+    const handles = [pages[0]!.words, ending, ...(coded ?? (sealed ? [sealed.key] : []))];
+    const set = handles.filter((x) => x !== ZERO32);
+    const out = set.length ? (await this.deps.fhe.publicDecrypt(set)).values : [];
+    const value = (x: Hex) => (x === ZERO32 ? 0n : out[set.indexOf(x)]!);
+    const strokes = sealed ? await this.drawing(n, picture!, sealed.sealedHash, value(sealed.key)).catch(() => null) : null;
+    const cover: Cover = {
+      id: chainId, dictHash: view.dictHash, prompt: unpackWords(value(pages[0]!.words)), ending: unpackWords(value(ending)),
+      strokes, code: coded?.map(value),
+    };
+    if (!sealed || strokes) {
+      try {
+        this.deps.storage.setItem(slot, JSON.stringify({ ...cover, code: cover.code?.map(String) }));
+      } catch { /* storage full or blocked: it is only a shortcut */ }
+    }
+    return cover;
+  }
+
+  print(chainId: string): Promise<PrintedChain> {
+    let chain = this.printed.get(chainId);
+    if (!chain) {
+      this.printed.set(chainId, chain = this.reveal(chainId).then((r) => r.chain));
+      chain.catch(() => this.printed.delete(chainId));
+    }
     return chain;
   }
 
@@ -367,8 +484,8 @@ export class ChainGame implements Game {
     return this.wallet;
   }
   private domain() { return eip712Domain(this.deps.chainId, this.deps.contract); }
-  private key(name: "session") {
-    return `faxdrift:${name}:${this.deps.chainId}:${this.deps.contract}:${this.wallet?.address}`;
+  private key(name: "session", player = this.wallet?.address) {
+    return `faxdrift:${name}:${this.deps.chainId}:${this.deps.contract}:${player}`;
   }
   private stored<T>(name: "session"): T | null {
     try {
@@ -390,10 +507,14 @@ export class ChainGame implements Game {
     const soon = Math.floor(Date.now() / 1000) + RENEW_SECS;
     const current = this.storedSession();
     let replaced: Address | null = null;
+    if (current && this.confirmedKey?.key === current.key && this.confirmedKey.expiry > soon) return current;
     if (current) {
       const address = privateKeyToAccount(current.key).address;
       const expiry = Number(await this.deps.read("delegationExpiry", [wallet.address, address]));
-      if (expiry > soon) return current;
+      if (expiry > soon) {
+        this.confirmedKey = { key: current.key, expiry };
+        return current;
+      }
       if (expiry > soon - RENEW_SECS) replaced = address;
     }
     const session: StoredSession = { key: generatePrivateKey(), expiry: soon - RENEW_SECS + SESSION_SECS };
@@ -416,7 +537,16 @@ export class ChainGame implements Game {
   }
 
   /** Sign a move with the play key, queue it at the relayer and wait until it is mined. */
-  private async send(
+  private async send(...move: Parameters<ChainGame["transmit"]>): Promise<Log[]> {
+    try {
+      return await this.transmit(...move);
+    } catch (e) {
+      this.confirmedKey = null;
+      throw e;
+    }
+  }
+
+  private async transmit(
     kind: number, target: bigint, step: number, progress: Progress,
     body: Partial<Pick<Move, "data" | "handles" | "inputProof" | "sealedDrawing">> = {},
     relayer?: Address | null,
@@ -539,11 +669,9 @@ export class ChainGame implements Game {
     const handles = [...((await this.deps.read("handlesOf", [n])) as Hex[])];
     const decrypted: { handles: Hex[]; encoded: Hex; proof: Hex }[] = [];
     const values = new Map<string, bigint>();
-    for (let i = 0; i < handles.length; i += DECRYPT_CHUNK) {
-      const chunk = handles.slice(i, i + DECRYPT_CHUNK);
-      const out = await this.deps.fhe.publicDecrypt(chunk);
-      chunk.forEach((h, j) => values.set(h.toLowerCase(), out.values[j]!));
-      decrypted.push({ handles: chunk, encoded: out.encoded, proof: out.proof });
+    for (const part of await this.open(handles)) {
+      part.handles.forEach((h, j) => values.set(h.toLowerCase(), part.values[j]!));
+      decrypted.push({ handles: part.handles, encoded: part.encoded, proof: part.proof });
     }
     // Only values that belong to this roll's signed handle list are shown.
     const find = (h: Hex) => (h === ZERO32 ? undefined : values.get(h.toLowerCase()));
@@ -564,29 +692,37 @@ export class ChainGame implements Game {
     const drawings: PrintedDrawing[] = [];
     const masks = new Map<number, number>();
     const sealedOk = new Map<number, boolean>();
-    for (let step = 1; step < pages.length; step += 2) {
+    // The pages are opened side by side; their results are filed in page order.
+    const steps = pages.map((_, step) => step).filter((step) => step % 2 === 1);
+    const parts = await Promise.all(steps.map(async (step) => {
       const page = pages[step]!;
       const mask = find(page.slotMask);
-      if (mask !== undefined) masks.set(step, Number(mask));
       let strokes: Stroke[] | null = null;
       if (page.sealedHash !== ZERO32) {
         strokes = await this.drawing(n, step, page.sealedHash, clear(page.key), chainOnly).catch(() => null);
-        sealedOk.set(step, strokes !== null);
       }
       // Codes are not scored, so they are revealed outside the roll's handle list, one page at a time.
       const coded = lossy ? await this.codeOf(n, step) : null;
       let code: bigint[] | undefined;
+      let signed: (typeof decrypted)[number] | undefined;
       if (coded) {
-        const out = await this.deps.fhe.publicDecrypt(coded);
-        decrypted.push({ handles: coded, encoded: out.encoded, proof: out.proof });
-        code = out.values;
+        const [out] = await this.open(coded);
+        signed = { handles: coded, encoded: out!.encoded, proof: out!.proof };
+        code = out!.values;
       }
       const next = pages[step + 1];
       const side = next ? ((await this.deps.read("sideReadings", [n, step + 1])) as PageView[]) : [];
       const readings = [...(next ? [next] : []), ...side]
         .filter((p) => p.submitted && p.words !== ZERO32)
         .map((p) => ({ player: p.author as string, words: unpackWords(clear(p.words)) }));
-      drawings.push({ step, drawer: page.author, card: cardOf(page.card), mask: masks.get(step), strokes, code, readings });
+      const drawing: PrintedDrawing = { step, drawer: page.author, card: cardOf(page.card), mask: mask === undefined ? undefined : Number(mask), strokes, code, readings };
+      return { drawing, signed, opens: page.sealedHash === ZERO32 ? undefined : strokes !== null };
+    }));
+    for (const { drawing, signed, opens } of parts) {
+      drawings.push(drawing);
+      if (drawing.mask !== undefined) masks.set(drawing.step, drawing.mask);
+      if (opens !== undefined) sealedOk.set(drawing.step, opens);
+      if (signed) decrypted.push(signed);
     }
     const chain: PrintedChain = {
       id: chainId, dictHash: view.dictHash, length: view.length, starter: first.submitted ? first.author : "",
