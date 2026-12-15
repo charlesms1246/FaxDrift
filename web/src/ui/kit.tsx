@@ -1,4 +1,5 @@
 /** The control-panel parts every screen is built from. Pure CSS and SVG, drawn for this game. */
+import { useSlide } from "./board.tsx";
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ElementType, ReactNode } from "react";
 
 type Tone = "red" | "steel" | "danger";
@@ -84,14 +85,22 @@ export function Wordmark() {
   );
 }
 
-/** The fax feed: a double frame with gold corners around a sheet of tractor-feed paper. */
-export function FaxFrame({ title, page, children, className = "" }: { title: string; page?: string; children: ReactNode; className?: string }) {
+/** The board: a double frame with gold corners around a sheet of tractor-feed paper. Only this slides. */
+export function FaxFrame({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const slide = useSlide();
+  const x = slide?.gone ? `${slide.gone * 118}%` : slide?.drag ? `${slide.drag}px` : "0px";
   return (
-    <figure className={`feed ${className}`}>
-      <div className="frame">
-        <figcaption className="frame-tab">{title}{page && <> <i>//</i> {page}</>}</figcaption>
-        <div className="bezel"><div className="paper">{children}</div></div>
-      </div>
-    </figure>
+    <div className="board-stage">
+      {slide?.ghost && (
+        <div className="feed ghost" aria-hidden="true"><div className="frame"><div className="bezel"><div className="paper" /></div></div></div>
+      )}
+      <figure
+        className={`feed ${className}`} data-enter={slide?.enter ?? 0} data-leaving={!!slide?.gone} data-dragging={!!slide?.dragging}
+        style={slide && (slide.gone || slide.drag) ? { transform: `translateX(${x})`, opacity: slide.gone ? 0 : 1 } : undefined}
+        {...slide?.bind}
+      >
+        <div className="frame"><div className="bezel"><div className="paper">{children}</div></div></div>
+      </figure>
+    </div>
   );
 }

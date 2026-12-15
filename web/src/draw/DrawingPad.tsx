@@ -61,7 +61,7 @@ export function DrawingPad({ onSend, onChange, blurred = false, page, skip }: { 
 
   return (
     <>
-      <FaxFrame title="Fax feed" page={`Page ${page}`} className="pad">
+      <FaxFrame className="pad">
         <canvas
           ref={ref} width={CANVAS} height={CANVAS} aria-label="Drawing canvas"
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}

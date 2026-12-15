@@ -1,12 +1,17 @@
 /* Content pages: ranks, create, account, rooms, printed rolls. */
 .col { display: flex; flex-direction: column; gap: .75rem; }
 .cta { display: flex; flex-wrap: wrap; gap: .75rem; }
-.center { display: flex; flex-direction: column; align-items: center; gap: 1rem; text-align: center; margin: 1rem 0; }
+.center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; text-align: center; padding: 1rem; }
 main > p { color: var(--ink); }
 .lede { font-size: 1.1rem; }
-.cover-sheet { align-items: flex-start; }
+/* A message that takes the whole board area: centred, padded, text and buttons on one axis. */
+.cover-sheet { width: min(100%, 40rem); margin-inline: auto; align-items: center; text-align: center; gap: 1rem; padding: 1.2rem 1.4rem 1.4rem; }
 .cover-sheet h1 { align-self: stretch; }
-.cover-sheet .btn { align-self: flex-start; }
+.cover-sheet p { max-width: 32rem; margin-inline: auto; }
+.cover-sheet .cta, .center .cta { justify-content: center; align-items: stretch; width: 100%; }
+.cta .btn { flex: 1 1 11rem; max-width: 16rem; min-height: 3rem; }
+.center.cover { width: min(100%, 36rem); margin-inline: auto; padding: 1.2rem; }
+@media (max-width: 30rem) { .cta { flex-direction: column; } .cta .btn { max-width: none; flex: none; } }
 
 /* Alerts and notes. */
 .oops {
@@ -14,9 +19,9 @@ main > p { color: var(--ink); }
   box-shadow: inset 0 2px 8px rgb(0 0 0 / .6);
 }
 .warn { margin: 0; padding: .7rem .9rem; border-radius: 6px; font-size: .95rem; color: #ffe9c2; background: #2d2209; border: 2px solid #0a0a05; border-left: 8px solid var(--amber); }
-.rubber { display: inline-block; border: 3px solid currentColor; border-radius: 6px; color: #ff7b72; padding: .05rem .8rem; transform: rotate(-5deg); font: 700 1.6rem var(--font-ui); text-transform: uppercase; letter-spacing: .1em; }
+.rubber { display: inline-block; border: 3px solid currentColor; border-radius: 6px; color: #ff7b72; padding: .05rem .8rem; font: 700 1.6rem var(--font-ui); text-transform: uppercase; letter-spacing: .1em; }
 .slam { animation: slam .45s .3s cubic-bezier(.2, 1.4, .4, 1) both; }
-@keyframes slam { from { opacity: 0; transform: rotate(-14deg) scale(2.4); } }
+@keyframes slam { from { opacity: 0; } }
 
 /* Waiting on the line: the fax machine with paper coming out. */
 .wait { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; text-align: center; font: 600 1.25rem var(--font-ui); text-transform: uppercase; letter-spacing: .05em; }

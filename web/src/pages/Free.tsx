@@ -1,78 +1,63 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Btn, Panel, Plate } from "../ui/kit.tsx";
 import { practiceTurn } from "../game/practice-sets.ts";
 import type { Turn } from "../game/types.ts";
 import { TurnView } from "../ui/TurnView.tsx";
+import { SlideProvider } from "../ui/board.tsx";
 import { Connect, Oops, useAction, useGame, useSkipEvent, Wait } from "../ui/shared.tsx";
-
-const SWIPE = 110;
-/** A drag that starts on one of these is drawing or tapping, never a swipe. */
-const NO_SWIPE = ".pad canvas,button,input,textarea,a,label";
 
 /** The top card: swipe it away or press Skip. */
 const SkipButton = ({ onSkip }: { onSkip: (side: number) => void }) => (
   <Btn tone="steel" className="t-skip" onClick={() => onSkip(-1)}><X aria-hidden="true" />Skip</Btn>
 );
 
-function Swipe({ turnKey, gone, onSkip, children }: { turnKey: string; gone: number; onSkip: (side: number) => void; children: ReactNode }) {
-  const start = useRef<number | null>(null);
-  const [drag, setDrag] = useState(0);
-  const down = (e: PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(NO_SWIPE)) return;
-    start.current = e.clientX;
-    e.currentTarget.setPointerCapture(e.pointerId);
+const LEAVE_MS = 260;
+
+/** The board leaves sideways, `after` fetches what comes next, and the next board arrives from the other side. */
+function useCarousel() {
+  const [gone, setGone] = useState(0);
+  const [enter, setEnter] = useState(0);
+  const [seen, setSeen] = useState(0);
+  const leave = (side: number, after: () => Promise<unknown> | unknown) => {
+    if (gone) return;
+    setGone(side);
+    setTimeout(() => {
+      setEnter(-side);
+      setSeen((n) => n + 1);
+      void Promise.resolve(after()).finally(() => setGone(0));
+    }, LEAVE_MS);
   };
-  const release = (e: PointerEvent) => {
-    const moved = start.current === null ? 0 : e.clientX - start.current;
-    start.current = null;
-    setDrag(0);
-    if (Math.abs(moved) > SWIPE) onSkip(Math.sign(moved));
-  };
-  const x = gone ? gone * window.innerWidth : drag;
-  return (
-    <div className="stack">
-      <div key={turnKey} className={start.current === null ? "swipe settle" : "swipe"}
-        style={{ transform: `translateX(${x}px) rotate(${x / 45}deg)`, opacity: gone ? 0 : 1 }}
-        onPointerDown={down} onPointerMove={(e) => { if (start.current !== null) setDrag(e.clientX - start.current); }}
-        onPointerUp={release} onPointerCancel={release}>
-        {children}
-      </div>
-    </div>
-  );
+  return { gone, enter, ghost: seen > 0, leave };
 }
 
 function Stack({ pool }: { pool: string }) {
   const game = useGame();
   const { stage, error, run } = useAction();
   const [turn, setTurn] = useState<Turn | null>(null);
-  const [gone, setGone] = useState(0);
+  const car = useCarousel();
 
-  const next = () => run(async (p) => { setTurn(null); setTurn(await game.takeTurn(pool, p)); });
-  const skip = (side = -1) => {
-    if (!turn || gone) return;
-    setGone(side);
-    // Let the card leave the screen before the next one is asked for.
-    setTimeout(() => void run(async (p) => {
-      try {
-        await game.skipTurn(turn, p);
-        setTurn(null);
-        setTurn(await game.takeTurn(pool, p));
-      } finally { setGone(0); }
-    }), 220);
-  };
-  useEffect(() => { void next(); }, []);
+  // The old turn stays on screen until the next one is ready, so the side panels never blink away.
+  const fetch = (before?: (p: (s: string) => void) => Promise<unknown>) => run(async (p) => {
+    try { await before?.(p); setTurn(await game.takeTurn(pool, p)); }
+    catch (e) { setTurn(null); throw e; }
+  });
+  const skip = (side = -1) => { if (turn) car.leave(side, () => fetch((p) => game.skipTurn(turn, p))); };
+  useEffect(() => { void fetch(); }, []);
 
   useSkipEvent(() => skip());
-  if (stage && !gone) return <Wait stage={stage} />;
-  if (!turn) return <div className="center"><Oops error={error} /><Btn onClick={() => { game.askAgain?.(); void next(); }}>Try the line again</Btn></div>;
+  if (!turn) {
+    if (stage || !error) return <Wait stage={stage ?? "Picking up the line"} />;
+    return <div className="center cover"><Oops error={error} /><Btn onClick={() => { game.askAgain?.(); void fetch(); }}>Try the line again</Btn></div>;
+  }
   return (
-    <>
-      <Swipe turnKey={`${turn.chainId}:${turn.step}`} gone={gone} onSkip={skip}>
-        <TurnView turn={turn} onDone={() => setTimeout(next, 0)} onSkip={() => skip()} skip={<SkipButton onSkip={skip} />} note="Swipe the card or press Skip to pass." />
-      </Swipe>
-      <Oops error={error} />
-    </>
+    <SlideProvider gone={car.gone} enter={car.enter} ghost={car.ghost} onSwipe={skip}>
+      <TurnView
+        key={`${turn.chainId}:${turn.step}`} turn={turn} busy={stage} onDone={() => car.leave(-1, () => fetch())} onSkip={() => skip()}
+        skip={<SkipButton onSkip={skip} />} note={stage ? `${stage}…` : "Swipe the board or press Skip to pass."}
+      />
+      {error && <Oops error={error} />}
+    </SlideProvider>
   );
 }
 
@@ -83,22 +68,18 @@ const NOWHERE = { player: () => null, submitWords: async () => {}, submitDrawing
 function Preview({ onPlayer }: { onPlayer: () => void }) {
   const live = useGame();
   const [card, setCard] = useState(0);
-  const [gone, setGone] = useState(0);
   const [asked, setAsked] = useState(false);
   const turn = useMemo(() => practiceTurn(card), [card]);
   const { stage, error, run } = useAction();
+  const car = useCarousel();
   const connect = () => run(async (p) => { await live.connect(p); onPlayer(); });
-  const skip = (side = -1) => {
-    if (gone) return;
-    setGone(side);
-    setTimeout(() => { setCard((n) => n + 1); setGone(0); }, 220);
-  };
+  const skip = (side = -1) => car.leave(side, () => setCard((n) => n + 1));
 
   useSkipEvent(() => skip());
   if (stage) return <Wait stage={stage} />;
   return (
     <>
-      <Oops error={error} />
+      {error && <Oops error={error} />}
       {asked ? (
         <Panel className="cover-sheet">
           <Plate as="h1">That is one page sent</Plate>
@@ -109,9 +90,10 @@ function Preview({ onPlayer }: { onPlayer: () => void }) {
           </div>
         </Panel>
       ) : (
-        <Swipe turnKey={turn.chainId} gone={gone} onSkip={skip}>
-          <TurnView turn={turn} sender={NOWHERE} onSkip={() => skip()} skip={<SkipButton onSkip={skip} />} note="Practice cards: connect to send pages other players receive." onDone={() => { setCard((n) => n + 1); setAsked(true); }} />
-        </Swipe>
+        <SlideProvider gone={car.gone} enter={car.enter} ghost={car.ghost} onSwipe={skip}>
+          <TurnView key={turn.chainId} turn={turn} sender={NOWHERE} onSkip={() => skip()} skip={<SkipButton onSkip={skip} />} note="Practice cards: connect to send pages other players receive."
+            onDone={() => car.leave(-1, () => { setCard((n) => n + 1); setAsked(true); })} />
+        </SlideProvider>
       )}
     </>
   );

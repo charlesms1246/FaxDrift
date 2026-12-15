@@ -10,6 +10,12 @@ const root = createRoot(document.getElementById("root")!);
 const relayer = import.meta.env.VITE_RELAYER_URL;
 const practice = !relayer || new URLSearchParams(location.search).has("practice");
 
+/** The cabinet's faces are loaded before the first paint, so no fallback font flashes where Rajdhani or Share Tech Mono belong. */
+const fonts = Promise.race([
+  Promise.all(['500 1em Rajdhani', '600 1em Rajdhani', '700 1em Rajdhani', '400 1em "Share Tech Mono"', '400 1em "Noto Sans Variable"'].map((f) => document.fonts.load(f))),
+  new Promise((done) => setTimeout(done, 1500)),
+]).catch(() => {});
+
 async function load(): Promise<Game> {
   if (practice) return new FakeGame();
   const { connectChain } = await import("./game/connect.ts");
@@ -22,8 +28,8 @@ async function load(): Promise<Game> {
 
 root.render(<p className="oops" role="status">Warming up the line...</p>);
 
-load().then(
-  (game) => root.render(
+Promise.all([load(), fonts]).then(
+  ([game]) => root.render(
     <StrictMode>
       <GameContext.Provider value={game}><App /></GameContext.Provider>
     </StrictMode>,

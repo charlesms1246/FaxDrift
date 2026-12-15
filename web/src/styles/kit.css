@@ -55,7 +55,7 @@ main h1 { font-size: max(1.5rem, calc(44 * var(--u))); }
 .btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; border-radius: 4px; }
 .btn svg { width: 1.3em; height: 1.3em; filter: drop-shadow(0 1px 0 rgb(0 0 0 / .5)); }
 .btn-steel { border-image: url("../assets/cabinet/btn-steel.webp") 16 fill / var(--b); }
-.btn-steel[aria-pressed="true"] { color: #ffe9a8; filter: brightness(1.12) sepia(.35) saturate(1.8); box-shadow: 0 0 0 calc(3 * var(--u)) var(--gold), 0 0 14px rgb(244 197 66 / .55); }
+.btn-steel[aria-pressed="true"] { border-radius: 6px; color: #ffe9a8; filter: brightness(1.12) sepia(.35) saturate(1.8); box-shadow: 0 0 0 calc(3 * var(--u)) var(--gold), 0 0 14px rgb(244 197 66 / .55); }
 .btn-red, .btn-danger {
   --b: calc(26 * var(--u)); min-height: max(3rem, calc(88 * var(--u))); font-size: max(1.1rem, calc(32 * var(--u))); letter-spacing: .02em; color: #fff;
   border-image: url("../assets/cabinet/btn-red.webp") 26 fill / var(--b);
@@ -72,7 +72,7 @@ main h1 { font-size: max(1.5rem, calc(44 * var(--u))); }
 }
 .ink:active { transform: translateY(2px); filter: brightness(.85); }
 .ink0 { background: none; }
-.ink0::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: url("../assets/cabinet/ball-green.webp") center / 100%; filter: grayscale(1) brightness(.3) contrast(1.5); }
+.ink0::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: url("../assets/cabinet/ball-red.webp") center / 100%; filter: grayscale(1) brightness(.55) contrast(1.7); }
 .ink1 { background-image: url("../assets/cabinet/ball-red.webp"); }
 .ink2 { background-image: url("../assets/cabinet/ball-blue.webp"); }
 .ink3 { background-image: url("../assets/cabinet/ball-green.webp"); }
@@ -96,7 +96,7 @@ main h1 { font-size: max(1.5rem, calc(44 * var(--u))); }
 /* Wordmark: italic orange letters with a dark outline. */
 .wordmark { display: inline-flex; align-items: center; text-decoration: none; min-height: 2.75rem; }
 .wm-text {
-  font: 700 max(1.5rem, calc(70 * var(--u)))/1 var(--font-ui); font-style: italic; letter-spacing: -.01em; color: #ffa21f; display: inline-block; transform: skewX(-8deg);
+  font: 700 max(1.5rem, calc(70 * var(--u)))/1 var(--font-ui); font-style: italic; letter-spacing: -.01em; color: #ffa21f; display: inline-block;
   -webkit-text-stroke: .14em #2a0f06; paint-order: stroke fill; text-shadow: 0 .07em 0 #9c3a05, 0 .13em 0 #2a0f06;
 }
 .glyph { width: 5rem; height: auto; }

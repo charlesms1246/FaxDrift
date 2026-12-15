@@ -21,8 +21,10 @@ export function WordCard({ words, ids, onSend, onPick, skip }: { words: string[]
           <Btn tone="steel" key={id} aria-pressed={picked === id} onClick={() => { setPicked(id); onPick?.([id]); }}>{words[id]}</Btn>
         ))}
       </div>
-      <Btn disabled={picked === null} onClick={() => onSend([picked!])}>{picked === null ? "Pick one word" : `Send “${words[picked]}”`}</Btn>
-      {skip}
+      <div className="send-row">
+        <Btn disabled={picked === null} onClick={() => onSend([picked!])}>{picked === null ? "Pick one word" : `Send “${words[picked]}”`}</Btn>
+        {skip}
+      </div>
     </>
   );
 }
@@ -44,7 +46,7 @@ function Countdown({ end, onZero }: { end: number; onZero: () => void }) {
 type Sender = Pick<Game, "player" | "submitWords" | "submitDrawing">;
 
 /** With `onSkip` the card can be let go when its clock runs out; a room turn has nowhere to go. */
-export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: Turn; onDone: () => void; onSkip?: () => void; sender?: Sender; skip?: ReactNode; note?: string }) {
+export function TurnView({ turn, onDone, onSkip, sender, skip, note, busy }: { turn: Turn; onDone: () => void; onSkip?: () => void; sender?: Sender; skip?: ReactNode; note?: string; busy?: string | null }) {
   const connected = useGame();
   const game = sender ?? connected;
   const { stage, error, run } = useAction();
@@ -76,7 +78,7 @@ export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: T
   const page = String(turn.step + 1).padStart(2, "0");
   const hasPage = turn.kind !== "read" || turn.card.length > 0;
   return (
-    <section className={`deck deck-${turn.kind}`} data-busy={!!stage}>
+    <section className={`deck deck-${turn.kind}`} data-busy={!!stage || !!busy}>
       <Panel as="div" className="tight data">
         <Plate as="h3">Data</Plate>
         <div className="screen lines">
@@ -97,7 +99,7 @@ export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: T
       {turn.kind === "draw" && <DrawingPad page={page} blurred={turn.lossy} skip={skip} onChange={(strokes) => { draft.current.strokes = strokes; }} onSend={sendDrawing} />}
       {turn.kind === "prompt" && (
         <>
-          <FaxFrame title="Fax feed" page={`Page ${page}`} className="idle">
+          <FaxFrame className="idle">
             <div className="idle-page"><FaxGlyph /><p>New chain</p><small>Your word goes to the next player as a drawing.</small></div>
           </FaxFrame>
           <Panel className="tight tools-panel">
@@ -108,7 +110,7 @@ export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: T
       )}
       {turn.kind === "read" && (
         <>
-          <FaxFrame title="Fax feed" page={`Page ${page}`}>
+          <FaxFrame>
             {turn.card.length === 0 ? <div className="idle-page"><FaxGlyph /><p>No page</p></div>
               : turn.code ? <LossyView code={turn.code} label="The drawing you received, blurred by Lossy Fax" />
               : <DrawingView strokes={turn.strokes} label="The drawing you received" replayable />}
@@ -122,7 +124,7 @@ export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: T
         </>
       )}
       {/* Hidden while sending, not unmounted, so a failed send keeps the work. */}
-      {stage && <Wait stage={stage} />}
+      {(stage || busy) && <Wait stage={(stage || busy)!} />}
       <Oops error={error} />
     </section>
   );
