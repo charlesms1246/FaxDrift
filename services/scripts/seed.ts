@@ -65,7 +65,8 @@ async function player() {
     const sig = await session.signTypedData({ domain, types: moveTypes, primaryType: "Move", message: moveMessage(move) });
     const { id } = await post("/v1/moves", { move: { ...move, sig } });
     for (let i = 0; i < 360; i++) {
-      const s = (await (await fetch(`${api}/v1/moves/${id}`)).json()) as { status: string; error?: string; txHash?: Hex };
+      // A dropped connection says nothing about the move, so ask again.
+      const s = (await fetch(`${api}/v1/moves/${id}`).then((r) => r.json()).catch(() => ({ status: "unknown" }))) as { status: string; error?: string; txHash?: Hex };
       if (s.status === "applied") return s.txHash!;
       assert.notEqual(s.status, "failed", s.error);
       await new Promise((r) => setTimeout(r, 500));

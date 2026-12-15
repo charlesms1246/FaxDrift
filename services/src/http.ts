@@ -281,5 +281,7 @@ export function createRelayerServer(d: ServerDeps): Server {
   });
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
+  // Longer than the proxy keeps an idle connection, or it reuses one just closed here and answers 502.
+  server.keepAliveTimeout = 125_000;
   return server;
 }
