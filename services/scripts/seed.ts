@@ -126,3 +126,6 @@ for (let i = 0; i < 60 && !(await goal()); i++) {
     console.log("chain", turn.chainId.toString(), "step", turn.step, "done");
 }
 console.log("drawings waiting to be guessed:", await drawings());
+
+// The FHE library keeps handles open, which would leave the script running.
+process.exit(0);
