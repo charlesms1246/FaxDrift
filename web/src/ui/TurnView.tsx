@@ -8,7 +8,7 @@ import { DrawingPad } from "../draw/DrawingPad.tsx";
 import { DrawingView } from "../draw/DrawingView.tsx";
 import { LossyView } from "../draw/LossyView.tsx";
 import { Btn, FaxFrame, FaxGlyph, Led, Panel, Plate } from "./kit.tsx";
-import { Oops, useAction, useGame, Wait } from "./shared.tsx";
+import { Oops, useAction, useGame, useTicker, Wait } from "./shared.tsx";
 
 export function WordCard({ words, ids, onSend, onPick, skip }: { words: string[]; ids: number[]; onSend: (ids: number[]) => void; onPick?: (ids: number[]) => void; skip?: ReactNode }) {
   const [picked, setPicked] = useState<number | null>(null);
@@ -70,13 +70,15 @@ export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: T
 
   if (!words) return <p className="oops">This room uses its own word list. Open it through the invite link.</p>;
 
+  const message = over && !stage && !onSkip ? "Send now if you can, or this page stays blank." : note ?? "Only the next player can read your page.";
+  useTicker(message, !!skip);
   const heading = { prompt: "Start a chain", draw: "Draw this", read: "What is it?" };
   const page = String(turn.step + 1).padStart(2, "0");
   const hasPage = turn.kind !== "read" || turn.card.length > 0;
   return (
     <section className={`deck deck-${turn.kind}`} data-busy={!!stage}>
       <Panel as="div" className="tight data">
-        <Plate as="h3" className="tab-plate">Data</Plate>
+        <Plate as="h3">Data</Plate>
         <div className="screen lines">
           <p className="from">From: <b>{turn.step === 0 ? "you" : "stranger"}</b></p>
           <p className="to">To: <b>you</b></p>
@@ -119,9 +121,6 @@ export function TurnView({ turn, onDone, onSkip, sender, skip, note }: { turn: T
           </Panel>
         </>
       )}
-      <p className="ticker screen" role="status">
-        {over && !stage && !onSkip ? "Send now if you can, or this page stays blank." : note ?? "Your page goes to the next player only."}
-      </p>
       {/* Hidden while sending, not unmounted, so a failed send keeps the work. */}
       {stage && <Wait stage={stage} />}
       <Oops error={error} />

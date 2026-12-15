@@ -7,6 +7,25 @@ import { Machine } from "./art.tsx";
 import { createContext, useContext } from "react";
 
 export const GameContext = createContext<Game | null>(null);
+
+/** The message line in the cabinet's base bar. A turn sets it while it is on screen. */
+export interface Note { text: string; skippable: boolean }
+export const TickerContext = createContext<(note: Note | null) => void>(() => {});
+export const SKIP_EVENT = "fd:skip";
+export function useTicker(text: string, skippable: boolean) {
+  const set = useContext(TickerContext);
+  useEffect(() => { set({ text, skippable }); return () => set(null); }, [set, text, skippable]);
+}
+/** Runs `skip` when the base bar's Skip button is pressed. */
+export function useSkipEvent(skip: () => void) {
+  const latest = useRef(skip);
+  latest.current = skip;
+  useEffect(() => {
+    const on = () => latest.current();
+    addEventListener(SKIP_EVENT, on);
+    return () => removeEventListener(SKIP_EVENT, on);
+  }, []);
+}
 export const useGame = () => useContext(GameContext)!;
 
 const message = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0]!.slice(0, 200) : "The line dropped");

@@ -4,7 +4,7 @@ import { Btn, Panel, Plate } from "../ui/kit.tsx";
 import { practiceTurn } from "../game/practice-sets.ts";
 import type { Turn } from "../game/types.ts";
 import { TurnView } from "../ui/TurnView.tsx";
-import { Connect, Oops, useAction, useGame, Wait } from "../ui/shared.tsx";
+import { Connect, Oops, useAction, useGame, useSkipEvent, Wait } from "../ui/shared.tsx";
 
 const SWIPE = 110;
 /** A drag that starts on one of these is drawing or tapping, never a swipe. */
@@ -63,6 +63,7 @@ function Stack({ pool }: { pool: string }) {
   };
   useEffect(() => { void next(); }, []);
 
+  useSkipEvent(() => skip());
   if (stage && !gone) return <Wait stage={stage} />;
   if (!turn) return <div className="center"><Oops error={error} /><Btn onClick={() => { game.askAgain?.(); void next(); }}>Try the line again</Btn></div>;
   return (
@@ -93,6 +94,7 @@ function Preview({ onPlayer }: { onPlayer: () => void }) {
     setTimeout(() => { setCard((n) => n + 1); setGone(0); }, 220);
   };
 
+  useSkipEvent(() => skip());
   if (stage) return <Wait stage={stage} />;
   return (
     <>

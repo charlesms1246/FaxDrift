@@ -42,7 +42,7 @@ function Lobby({ id, secret }: { id: string; secret: string }) {
 
   return (
     <>
-      <div className="seats">
+      <div className="seats unit">
         <h2>Room {id} · {room.finished ? "printed" : room.started ? room.teams ? `round ${room.round} of ${room.steps - 1}` : `round ${room.round + 1} of ${room.steps}` : `${room.taken.length} of ${room.seats} seats`}</h2>
         <ol>{Array.from({ length: room.seats }, (_, i) => <li key={i} data-taken={!!room.taken[i]}>{room.teams && <b>{i % 2 ? "B" : "A"} </b>}{room.taken[i] ? who(room.taken[i]!, me) : "empty"}</li>)}</ol>
       </div>

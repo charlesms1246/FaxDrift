@@ -9,8 +9,9 @@ import { Community } from "./pages/Community.tsx";
 import { Leaderboard } from "./pages/Leaderboard.tsx";
 import { About, Events } from "./pages/Misc.tsx";
 import { RoomPage } from "./pages/Room.tsx";
-import { useUnlocked } from "./ui/shared.tsx";
-import { Plate, Wordmark } from "./ui/kit.tsx";
+import { SKIP_EVENT, TickerContext, useUnlocked, type Note } from "./ui/shared.tsx";
+import { X } from "lucide-react";
+import { Btn, Plate, Wordmark } from "./ui/kit.tsx";
 import { ConnectButton, FheChip, Status } from "./ui/Status.tsx";
 
 const NAV = [
@@ -53,37 +54,56 @@ function Page({ path, params }: { path: string; params: URLSearchParams }) {
   return <Free />;
 }
 
+/** The message plate in the base bar. */
+function Ticker({ note }: { note: Note | null }) {
+  return (
+    <div className="ticker screen" role="status">
+      <span className="msg">{note?.text ?? "Only the next player can read your page."}</span>
+      {note?.skippable && (
+        <span className="skip-slot">
+          <Btn tone="steel" onClick={() => dispatchEvent(new Event(SKIP_EVENT))}><X aria-hidden="true" />Skip</Btn>
+
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   const hash = useHash();
+  const [note, setNote] = useState<Note | null>(null);
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
   const section = path.split("/")[1] ?? "";
   return (
-    <div className="cabinet">
-      <header className="topbar">
-        <Wordmark />
-        <FheChip />
-        <ConnectButton small />
-      </header>
-      <div className="rail">
-        <nav aria-label="Main">
-          <Plate>Command</Plate>
-          <ul className="screen cmd">
-            {NAV.map(({ href, label, icon: Icon, sections }) => (
-              <li key={href}>
-                <a href={href} className="tab" aria-current={(sections as readonly string[]).includes(section) ? "page" : undefined}>
-                  <Icon aria-hidden="true" /><span>{label}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <Status />
+    <TickerContext.Provider value={setNote}>
+      <div className="cabinet">
+        <header className="topbar unit">
+          <Wordmark />
+          <FheChip />
+          <ConnectButton small />
+        </header>
+        <div className="rail">
+          <nav aria-label="Main" className="unit">
+            <Plate>Command</Plate>
+            <ul className="screen cmd">
+              {NAV.map(({ href, label, icon: Icon, sections }) => (
+                <li key={href}>
+                  <a href={href} className="tab" aria-current={(sections as readonly string[]).includes(section) ? "page" : undefined}>
+                    <Icon aria-hidden="true" /><span>{label}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <Status />
+        </div>
+        <main><Page path={path} params={new URLSearchParams(query)} /></main>
+        <footer className="base">
+          <div className="legal unit"><p className="disclaimer">{DISCLAIMER}</p></div>
+          <Ticker note={note} />
+          <div className="brand unit"><Wordmark /></div>
+        </footer>
       </div>
-      <main><Page path={path} params={new URLSearchParams(query)} /></main>
-      <footer className="base">
-        <p className="disclaimer">{DISCLAIMER}</p>
-        <Wordmark />
-      </footer>
-    </div>
+    </TickerContext.Provider>
   );
 }

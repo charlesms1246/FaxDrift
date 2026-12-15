@@ -41,7 +41,7 @@ export function Status() {
   const { player, practice, sealed, connect, stage, error, canConnect } = useLine();
   const kind = practice ? "Practice line" : player ? "Live line" : "Practice cards";
   return (
-    <aside className="unit tight status" aria-label="Status">
+    <aside className="unit status" aria-label="Status">
       <Plate>Status</Plate>
       <div className="screen readout">
         <p className="kind">{kind}</p>
@@ -53,10 +53,10 @@ export function Status() {
           {practice ? "Bots answer; nothing leaves this tab." : player ? `Signed in as ${who(player, null)}` : "Nothing is sent or sealed yet."}
           {practice && import.meta.env.VITE_RELAYER_URL && <> <a href="./">Go live</a></>}
         </p>
+        {canConnect && (
+          <Btn onClick={connect} disabled={!!stage}><Cpu aria-hidden="true" />{stage ? "Connecting" : "Connect wallet"}</Btn>
+        )}
       </div>
-      {canConnect && (
-        <Btn onClick={connect} disabled={!!stage}><Cpu aria-hidden="true" />{stage ? "Connecting" : "Connect wallet"}</Btn>
-      )}
       <Oops error={error} />
     </aside>
   );

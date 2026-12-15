@@ -75,12 +75,11 @@ export function FaxGlyph({ className = "" }: { className?: string }) {
   );
 }
 
-/** The wordmark: italic orange letters with a dark outline, and the machine beside it. */
-export function Wordmark({ glyph = true }: { glyph?: boolean }) {
+/** The wordmark: italic orange letters with a dark outline. */
+export function Wordmark() {
   return (
     <a href="#/" className="wordmark" aria-label="Fax Drift, home">
       <span className="wm-text" aria-hidden="true">FAX DRIFT</span>
-      {glyph && <FaxGlyph />}
     </a>
   );
 }
