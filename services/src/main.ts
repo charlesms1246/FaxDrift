@@ -4,7 +4,7 @@ import { createPublicClient, createWalletClient, defineChain, http, parseEther, 
 import { nonceManager, privateKeyToAccount } from "viem/accounts";
 import { BotRunner } from "./bots.ts";
 import { gameAbi, gameReader } from "./chain.ts";
-import { doodleFor } from "./doodles.ts";
+import { doodleFor, hasDoodle } from "./doodles.ts";
 import { env, envAddress, envKey } from "./env.ts";
 import { createFhe } from "./fhe.ts";
 import { Keeper } from "./keeper.ts";
@@ -132,6 +132,7 @@ if (botKeys.length) {
     },
     drawing: (hash) => blobs.get(hash),
     doodle: (word) => doodleFor(word),
+    drawable: hasDoodle,
     floodSeats: Number(env("BOT_FLOOD_SEATS", "60")),
     joinAfterMs: Number(env("BOT_JOIN_MS", "30000")),
   });

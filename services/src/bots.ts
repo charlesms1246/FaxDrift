@@ -29,6 +29,8 @@ export interface BotDeps {
   /** Stores sealed bytes so bots and players can fetch them by hash. */
   drawing(sealedHash: Hex): Promise<Hex | null>;
   doodle(word: number): Stroke[];
+  /** Words the bots can really draw; they choose these when a card offers one. */
+  drawable?(word: number): boolean;
   /** A vision model that reads drawings; without it, or if it fails, bots guess at random. */
   guess?: Guesser;
   /** Whether this room's host agreed to that model. Pool pages have no host and never reach it. */
@@ -203,6 +205,11 @@ export class BotRunner {
     }
   }
 
+  private choose(ids: number[]): number[] {
+    const known = ids.filter((id) => this.deps.drawable?.(id));
+    return pick(known.length ? known : ids, 1);
+  }
+
   private async turn(bot: Bot, chainId: bigint, step: number) {
     const { game, relayer } = this.deps;
     const owner = { type: "eaddress", value: bot.account.address } as const;
@@ -210,7 +217,7 @@ export class BotRunner {
     if (step === 0) {
       const own = await game.page(chainId, 0);
       const [card] = await bot.fhe.decrypt([own.card]);
-      const words = packWords(pick(unpackCard(card!), 1));
+      const words = packWords(this.choose(unpackCard(card!)));
       const input = await bot.fhe.encrypt([owner, { type: "euint64", value: words }], relayer);
       return this.send(bot, MoveKind.SubmitWords, chainId, step, input);
     }
@@ -246,7 +253,7 @@ export class BotRunner {
       const [card] = await bot.fhe.decrypt([prev.card]);
       const ids = unpackCard(card!);
       words = await this.look(bot, chain, ids, lossy ? () => this.rebuilt(bot, chainId, step - 1) : () => this.opened(bot, prev));
-      if (!words.length) words = pick(ids, 1);
+      if (!words.length) words = this.choose(ids);
       words = words.slice(0, 1);
     }
     const input = await bot.fhe.encrypt([owner, { type: "euint64", value: packWords(words) }], relayer);

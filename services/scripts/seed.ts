@@ -2,7 +2,8 @@
  * Puts drawings into the free-join pool so a visitor has something to guess, not only prompts and drawing
  * requests. Two throwaway players take turns through a running relayer, drawing the bundled doodles.
  *
- * usage: API_URL=.. CONTRACT=.. RPC_URL=.. [CHAIN_ID=..] [DRAWINGS=4] node --experimental-strip-types scripts/seed.ts
+ * usage: API_URL=.. CONTRACT=.. RPC_URL=.. [CHAIN_ID=..] [DRAWINGS=4] [FINISH=10,15]
+ * FINISH plays the listed pool chains to the end, so they print and leave the pool. node --experimental-strip-types scripts/seed.ts
  */
 import assert from "node:assert/strict";
 import { createPublicClient, createWalletClient, defineChain, http, parseAbi, parseEventLogs, type Hex } from "viem";
@@ -12,7 +13,7 @@ import { seal } from "../../shared/src/seal.ts";
 import { encodeStrokes } from "../../shared/src/strokes.ts";
 import { moveAbi } from "../src/abi.ts";
 import { gameReader } from "../src/chain.ts";
-import { doodleFor } from "../src/doodles.ts";
+import { doodleFor, hasDoodle } from "../src/doodles.ts";
 import { env, envAddress } from "../src/env.ts";
 import { createFhe } from "../src/fhe.ts";
 
@@ -23,6 +24,7 @@ const rpcUrl = env("RPC_URL");
 const chainId = Number(env("CHAIN_ID", "11155111"));
 const contract = envAddress("CONTRACT");
 const wanted = Number(env("DRAWINGS", "4"));
+const finishing = (process.env.FINISH ?? "").split(",").filter(Boolean).map(BigInt);
 const chain = defineChain({ id: chainId, name: `chain-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
 const publicClient = createPublicClient({ chain, transport: http(rpcUrl) });
 const game = gameReader(publicClient, contract);
@@ -73,10 +75,12 @@ async function drawings() {
   return n;
 }
 
-// The same two players stay: a chain is never dealt to one of them twice, so their turns spread across chains.
+const unfinished = async () => (await Promise.all(finishing.map((id) => game.chain(id)))).some((c) => !c.complete);
+const goal = async () => (finishing.length ? !(await unfinished()) : (await drawings()) >= wanted);
+// Players stay while useful: a chain is never dealt to one of them twice, so their turns spread across chains.
 const players = [await player(), await player()];
-for (let i = 0; i < wanted * 8 && (await drawings()) < wanted; i++) {
-  const p = players[i % 2]!;
+for (let i = 0; i < 60 && !(await goal()); i++) {
+  const p = players[i % players.length]!;
     const hash = await p.play(MoveKind.TakeTurn, POOL, 0);
     const receipt = await publicClient.waitForTransactionReceipt({ hash });
     const taken = parseEventLogs({ abi: turnEvents, logs: receipt.logs, strict: true });
@@ -86,17 +90,27 @@ for (let i = 0; i < wanted * 8 && (await drawings()) < wanted; i++) {
     const prev = turn.step ? await game.page(turn.chainId, turn.step - 1) : undefined;
     const relayer = ((await (await fetch(`${api}/v1/config`)).json()) as { relayer: Hex }).relayer;
     // Reading a drawing would move its chain towards printing, after which nobody can guess it.
-    if (turn.step > 0 && turn.step % 2 === 0) {
+    if (finishing.length && !finishing.includes(turn.chainId)) {
+      // This player has had every listed chain open to them; a fresh one takes the seat.
+      await p.play(MoveKind.SkipTurn, turn.chainId, turn.step);
+      players[i % players.length] = await player();
+    } else if (!finishing.length && turn.step > 0 && turn.step % 2 === 0) {
       await p.play(MoveKind.SkipTurn, turn.chainId, turn.step);
     } else if (turn.step % 2 === 1) {
       const [w, mask] = await p.fhe.decrypt([prev!.words, page.slotMask]);
       const words = unpackWords(w!);
+      // A scribble makes a poor card to guess, so leave such a prompt to a person.
+      if (!finishing.length && !words.every(hasDoodle)) {
+        await p.play(MoveKind.SkipTurn, turn.chainId, turn.step);
+        continue;
+      }
       const { key, sealed } = await seal(encodeStrokes(words.flatMap((id) => doodleFor(id))));
       const input = await p.fhe.encrypt([owner, { type: "euint128", value: key }, { type: "euint128", value: buildReal(Number(mask), words) }], relayer);
       await p.play(MoveKind.SubmitDrawing, turn.chainId, turn.step, { ...input, sealedDrawing: `0x${Buffer.from(sealed).toString("hex")}` });
     } else {
-      const [card] = await p.fhe.decrypt([page.card]);
-      const word = unpackCard(card!)[0]!;
+      const [card] = await p.fhe.decrypt([turn.step ? prev!.card : page.card]);
+      const ids = unpackCard(card!);
+      const word = ids.find(hasDoodle) ?? ids[0]!;
       await p.play(MoveKind.SubmitWords, turn.chainId, turn.step, await p.fhe.encrypt([owner, { type: "euint64", value: packWords([word]) }], relayer));
     }
     console.log("chain", turn.chainId.toString(), "step", turn.step, "done");
